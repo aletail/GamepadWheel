@@ -1,0 +1,14 @@
+# Changelog
+
+## 1.0.0 (unreleased)
+
+First release.
+
+- One wheel button opens a radial wheel: a d-pad or face button on any LT/RT layer, or a bumper, stick click or keyboard key.
+- The right stick (or left, in settings) points at a slice, A uses it, B backs out of a folder or closes the wheel. The d-pad and mouse work too.
+- Up to 8 slices per wheel. Folders open a second wheel of 8.
+- Slices can be spells, items, toys, macros, mounts, emotes and chat commands, or smart slices: Best food, Best drink, Mount and Hearthstone.
+- Default wheel: Best food, Best drink, Mount, Hearthstone, and folders for Toys, Buffs, Professions and Emotes.
+- Edit the wheel with the mouse under Options → AddOns → Gamepad Wheel (or `/gwheel`): drag things onto slots, or use Set... for smart slices, emotes and folders.
+- Out of combat only; the wheel closes when combat starts.
+- `/gwheel reset` puts your bar slot back; `/gwheel debug` for bug reports.

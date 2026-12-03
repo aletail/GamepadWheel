@@ -1,0 +1,1336 @@
+-- Gamepad Wheel
+-- A radial wheel for WoW Forever's gamepad UI, for the things that shouldn't
+-- take up a button: food, drink, mounts, hearthstone, toys, buffs, emotes...
+--
+--   Wheel button:  opens the wheel (any d-pad / face button on any LT/RT
+--                  layer, or a bumper, stick click or keyboard key).
+--   Stick:         points at a slice (right stick by default).
+--   A:             uses the slice (or opens a folder).
+--   B:             back out of a folder, or close the wheel.
+--
+-- Every slice is customizable in Options > AddOns > Gamepad Wheel (with the
+-- mouse): drag a spell, item, toy, macro or mount onto it, or pick a smart
+-- slice (best food, best drink, mount, hearthstone), an emote / chat command,
+-- or a folder that opens a second wheel.
+--
+-- The wheel works out of combat only (it closes when combat starts).
+--
+-- How the wheel button works: for a d-pad or face button (on any trigger
+-- layer) Gamepad Wheel puts a small macro into that slot of WoW Forever's
+-- gamepad bar, the same way Gamepad Fishing and DpadHeal do. Other buttons get
+-- a plain binding.
+
+local ADDON = ...
+local GW = {}
+_G.GamepadWheel = GW
+
+local MAX = 8              -- slices per wheel (a stick is accurate to about 8 directions)
+local RADIUS = 118         -- slice distance from the wheel's center
+local DEAD = 0.5           -- stick dead zone
+local ICON = "Interface\\Icons\\"
+local FOLDER_ICON = ICON .. "INV_Misc_Bag_08"
+local TEXT_ICON = ICON .. "INV_Misc_Note_01"
+local HEARTHSTONE = 6948
+
+local DEFAULTS = {
+	stick = "Right",   -- which stick points at slices: "Right" or "Left"
+}
+
+-- Per character (bars, spells and bags are per character).
+local CHAR_DEFAULTS = {
+	button = nil,   -- { slot = n, key = "PADDLEFT", layer = "LT", orig = {...} } or { key = "PADRSHOULDER" }
+	slices = nil,   -- the wheel (filled from PRESET on first login)
+}
+
+local DB, CDB
+local MACRO = "GW Wheel"
+local OPEN_BUTTON = "GamepadWheelOpen"
+
+local function Print(msg)
+	print("|cff33ccffGamepad Wheel:|r " .. msg)
+end
+
+local function Phase()
+	return GetCVarBool("ActionButtonUseKeyDown") and true or false
+end
+
+local function DeepCopy(t)
+	if type(t) ~= "table" then return t end
+	local c = {}
+	for k, v in pairs(t) do c[k] = DeepCopy(v) end
+	return c
+end
+
+---------------------------------------------------------------------------
+-- Game API (with fallbacks for older names)
+---------------------------------------------------------------------------
+local function SpellName(id)
+	if not id then return nil end
+	if C_Spell and C_Spell.GetSpellName then return C_Spell.GetSpellName(id) end
+	if GetSpellInfo then return (GetSpellInfo(id)) end
+end
+local function SpellIcon(id)
+	if not id then return nil end
+	if C_Spell and C_Spell.GetSpellTexture then return C_Spell.GetSpellTexture(id) end
+	if GetSpellTexture then return GetSpellTexture(id) end
+end
+
+local GetInstant   = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+local GetInfo      = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+local GetItemSpellF = (C_Item and C_Item.GetItemSpell) or GetItemSpell
+local GetCount     = (C_Item and C_Item.GetItemCount) or GetItemCount
+local NumSlots     = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+local SlotLink     = (C_Container and C_Container.GetContainerItemLink) or GetContainerItemLink
+local BAGS = NUM_BAG_SLOTS or 4
+
+local function ItemID(link)
+	return link and (GetInstant(link)) or nil
+end
+local function ItemIcon(id)
+	if not id then return nil end
+	local _, _, _, _, icon = GetInstant(id)
+	return icon
+end
+local function ItemName(id)
+	if not id then return nil end
+	return (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or (GetInfo(id))
+end
+local function ItemCount(id)
+	return id and GetCount(id) or 0
+end
+local function IsToy(id)
+	return id and PlayerHasToy and PlayerHasToy(id) and true or false
+end
+
+-- Calls fn(itemID, link) for every item in your bags; stops when fn returns true.
+local function EachBagItem(fn)
+	for bag = 0, BAGS do
+		for slot = 1, (NumSlots(bag) or 0) do
+			local link = SlotLink(bag, slot)
+			local id = ItemID(link)
+			if id and fn(id, link) then return end
+		end
+	end
+end
+
+---------------------------------------------------------------------------
+-- Smart slices: pick the right thing from your bags each time the wheel opens.
+---------------------------------------------------------------------------
+local FOOD = SpellName(433) or "Food"    -- the "Food" buff every food item casts
+local DRINK = SpellName(430) or "Drink"  -- the "Drink" buff
+
+-- The best food or drink you can use: highest required level, then item level.
+local function BestConsumable(buff)
+	local level = UnitLevel("player") or 1
+	local best, bestReq, bestIlvl
+	local seen = {}
+	EachBagItem(function(id)
+		if seen[id] then return end
+		seen[id] = true
+		if GetItemSpellF(id) ~= buff then return end
+		local _, _, _, ilvl, req = GetInfo(id)
+		req, ilvl = req or 0, ilvl or 0
+		if req > level then return end
+		if not best or req > bestReq or (req == bestReq and ilvl > bestIlvl) then
+			best, bestReq, bestIlvl = id, req, ilvl
+		end
+	end)
+	return best
+end
+
+local function HasJournalMounts()
+	if not (C_MountJournal and C_MountJournal.GetMountIDs and C_MountJournal.GetMountInfoByID) then return false end
+	local ok, any = pcall(function()
+		for _, id in ipairs(C_MountJournal.GetMountIDs()) do
+			if select(11, C_MountJournal.GetMountInfoByID(id)) then return true end
+		end
+		return false
+	end)
+	return ok and any
+end
+
+local function BagMount()
+	local found
+	EachBagItem(function(id)
+		local _, _, _, _, _, classID, subclassID = GetInstant(id)
+		if classID == 15 and subclassID == 5 then found = id; return true end  -- miscellaneous / mount
+	end)
+	return found
+end
+
+local SMART = {
+	food   = { label = "Best food",   icon = ICON .. "INV_Misc_Food_14",          none = "No food you can eat in your bags." },
+	drink  = { label = "Best drink",  icon = ICON .. "INV_Drink_07",              none = "No drinks you can use in your bags." },
+	mount  = { label = "Mount",       icon = ICON .. "Ability_Mount_RidingHorse", none = "No mount found (in your bags or mount collection)." },
+	hearth = { label = "Hearthstone", icon = ICON .. "INV_Misc_Rune_01",          none = "No Hearthstone in your bags." },
+}
+local SMART_ORDER = { "food", "drink", "mount", "hearth" }
+
+---------------------------------------------------------------------------
+-- The default wheel. Slice 1 is at the top; the rest go clockwise.
+---------------------------------------------------------------------------
+local function Cmd(text, label) return { kind = "command", text = text, label = label } end
+local PRESET = {
+	[1] = { kind = "smart", smart = "food" },
+	[2] = { kind = "smart", smart = "drink" },
+	[3] = { kind = "smart", smart = "mount" },
+	[4] = { kind = "smart", smart = "hearth" },
+	[5] = { kind = "folder", name = "Toys", slices = {} },
+	[6] = { kind = "folder", name = "Buffs", slices = {} },
+	[7] = { kind = "folder", name = "Professions", slices = {} },
+	[8] = { kind = "folder", name = "Emotes", slices = {
+		Cmd("/wave", "Wave"), Cmd("/bow", "Bow"), Cmd("/cheer", "Cheer"), Cmd("/thank", "Thank"),
+		Cmd("/dance", "Dance"), Cmd("/laugh", "Laugh"), Cmd("/salute", "Salute"), Cmd("/sit", "Sit"),
+	} },
+}
+
+---------------------------------------------------------------------------
+-- What a slice does right now: its secure attributes, icon and name.
+---------------------------------------------------------------------------
+local Resolve
+
+local function FolderIcon(s)
+	if s.icon then return s.icon end
+	for i = 1, MAX do
+		local c = s.slices and s.slices[i]
+		if c and c.kind ~= "command" then
+			local r = Resolve(c)
+			if r and r.icon then return r.icon end
+		end
+	end
+	return FOLDER_ICON
+end
+
+local function CountSlices(list)
+	local n = 0
+	for i = 1, MAX do if list and list[i] then n = n + 1 end end
+	return n
+end
+
+Resolve = function(s)
+	if not s then return nil end
+	local r = {}
+	if s.kind == "spell" then
+		r.name = SpellName(s.id) or ("spell " .. tostring(s.id))
+		r.icon = SpellIcon(s.id)
+		r.attrs = { type = "spell", spell = SpellName(s.id) or s.id }
+	elseif s.kind == "item" then
+		r.name = ItemName(s.id) or ("item " .. tostring(s.id))
+		r.icon = ItemIcon(s.id)
+		r.count = ItemCount(s.id)
+		if r.count > 0 then
+			r.attrs = { type = "item", item = "item:" .. s.id }
+		else
+			r.missing = r.name .. " isn't in your bags."
+		end
+	elseif s.kind == "toy" then
+		r.name = ItemName(s.id) or ("toy " .. tostring(s.id))
+		r.icon = ItemIcon(s.id)
+		r.attrs = { type = "toy", toy = s.id }
+	elseif s.kind == "macro" then
+		r.name = s.name
+		local i = GetMacroIndexByName(s.name or "")
+		if i and i > 0 then
+			r.icon = select(2, GetMacroInfo(i))
+			r.attrs = { type = "macro", macro = s.name }
+		else
+			r.missing = "The macro \"" .. tostring(s.name) .. "\" no longer exists."
+		end
+	elseif s.kind == "command" then
+		r.name = s.label or s.text
+		r.text = s.label or s.text   -- shown as text on the slice
+		r.attrs = { type = "macro", macrotext = s.text }
+	elseif s.kind == "folder" then
+		r.name = s.name or "Folder"
+		r.folder = true
+		r.icon = FolderIcon(s)
+		r.sub = CountSlices(s.slices) .. " inside"
+	elseif s.kind == "smart" then
+		local def = SMART[s.smart] or SMART.food
+		r.name = def.label
+		r.icon = def.icon
+		local id
+		if s.smart == "food" then id = BestConsumable(FOOD)
+		elseif s.smart == "drink" then id = BestConsumable(DRINK)
+		elseif s.smart == "hearth" then id = ItemCount(HEARTHSTONE) > 0 and HEARTHSTONE or nil
+		end
+		if s.smart == "mount" then
+			local bag = BagMount()
+			if HasJournalMounts() then
+				r.sub = "Random favorite"
+				r.attrs = { type = "macro", macrotext = "/dismount [mounted]\n/run if not IsMounted() then C_MountJournal.SummonByID(0) end" }
+			elseif bag then
+				r.icon = ItemIcon(bag) or r.icon
+				r.sub = ItemName(bag)
+				r.attrs = { type = "macro", macrotext = "/dismount [mounted]\n/use [nomounted] item:" .. bag }
+			else
+				r.missing = def.none
+			end
+		elseif id then
+			r.icon = ItemIcon(id) or r.icon
+			r.count = ItemCount(id)
+			r.sub = ItemName(id)
+			r.attrs = { type = "item", item = "item:" .. id }
+		else
+			r.missing = def.none
+		end
+	end
+	return r
+end
+
+---------------------------------------------------------------------------
+-- The wheel
+---------------------------------------------------------------------------
+local wheel = CreateFrame("Frame", "GamepadWheelFrame", UIParent)
+wheel:SetSize(2 * RADIUS + 110, 2 * RADIUS + 110)
+wheel:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
+wheel:SetFrameStrata("DIALOG")
+wheel:Hide()
+
+do
+	local bg = wheel:CreateTexture(nil, "BACKGROUND")
+	bg:SetAllPoints()
+	bg:SetColorTexture(0, 0, 0, 0.55)
+	local mask = wheel:CreateMaskTexture()
+	mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+	mask:SetAllPoints()
+	bg:AddMaskTexture(mask)
+end
+
+local wTitle = wheel:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+wTitle:SetPoint("CENTER", 0, 26)
+local wName = wheel:CreateFontString(nil, "ARTWORK", "GameFontHighlightLarge")
+wName:SetPoint("CENTER", 0, 4)
+wName:SetWidth(150)
+local wSub = wheel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+wSub:SetPoint("CENTER", 0, -18)
+wSub:SetWidth(150)
+local wHint = wheel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+wHint:SetPoint("TOP", wheel, "BOTTOM", 0, -6)
+
+local navOwner = CreateFrame("Frame")
+local page          -- nil = main wheel, or the index of the folder that's open
+local shown = {}    -- [position] = { index = i, slice = s, r = resolved }
+local selected = 1
+local lastRootPos   -- where you were on the main wheel before opening a folder
+
+local PRESS = [[
+	if down ~= nil and down ~= self:GetAttribute("pressphase") then return false end
+]]
+local ATTRS = { "type", "spell", "item", "toy", "macro", "macrotext" }
+
+local sliceButtons = {}
+for i = 1, MAX do
+	local b = CreateFrame("Button", "GamepadWheelSlice" .. i, wheel, "SecureActionButtonTemplate, SecureHandlerBaseTemplate")
+	b:SetSize(52, 52)
+	b:RegisterForClicks("AnyDown", "AnyUp")
+	b:SetAttribute("pressphase", true)
+	b:WrapScript(b, "OnClick", PRESS)
+	b.ring = b:CreateTexture(nil, "BACKGROUND")
+	b.ring:SetPoint("TOPLEFT", -4, 4)
+	b.ring:SetPoint("BOTTOMRIGHT", 4, -4)
+	b.ring:SetColorTexture(0.3, 0.7, 1, 0.6)
+	b.plate = b:CreateTexture(nil, "BORDER")
+	b.plate:SetAllPoints()
+	b.plate:SetColorTexture(0.1, 0.1, 0.12, 0.95)
+	b.icon = b:CreateTexture(nil, "ARTWORK")
+	b.icon:SetAllPoints()
+	b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	b.text:SetPoint("CENTER")
+	b.text:SetWidth(50)
+	b.count = b:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
+	b.count:SetPoint("BOTTOMRIGHT", -2, 2)
+	b.folder = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	b.folder:SetPoint("TOPRIGHT", -2, -2)
+	b.folder:SetText(">")
+	b:SetScript("OnEnter", function(self) GW.Select(self.pos) end)
+	b:HookScript("OnClick", function(self, _, down)
+		if down ~= nil and down ~= Phase() then return end
+		GW.SliceUsed(self.pos)
+	end)
+	b:Hide()
+	sliceButtons[i] = b
+end
+
+local function CurrentList()
+	if page then
+		local f = CDB.slices[page]
+		return f and f.slices or {}
+	end
+	return CDB.slices
+end
+
+local function AngleOf(pos, n)
+	return (pos - 1) * 360 / n
+end
+
+-- The shown slice closest to an angle (0 = up, clockwise).
+local function Nearest(deg)
+	local n = #shown
+	if n == 0 then return nil end
+	local best, bestD
+	for pos = 1, n do
+		local d = math.abs(((deg - AngleOf(pos, n)) + 180) % 360 - 180)
+		if not bestD or d < bestD then best, bestD = pos, d end
+	end
+	return best
+end
+
+function GW.Select(pos)
+	if not wheel:IsShown() or InCombatLockdown() then return end
+	local e = pos and shown[pos]
+	if not e then
+		wName:SetText(#shown == 0 and "Empty" or "")
+		wSub:SetText(#shown == 0 and "Add slices in /gwheel" or "")
+		return
+	end
+	selected = pos
+	for p, b in ipairs(sliceButtons) do b.ring:SetShown(p == pos) end
+	wName:SetText(e.r.name or "")
+	if e.r.missing then
+		wSub:SetText("|cffff6060" .. e.r.missing .. "|r")
+	else
+		wSub:SetText(e.r.sub or "")
+	end
+	SetOverrideBindingClick(navOwner, true, "PAD1", "GamepadWheelSlice" .. pos, "LeftButton")
+	SetOverrideBindingClick(navOwner, true, "ENTER", "GamepadWheelSlice" .. pos, "LeftButton")
+end
+
+function GW.Layout()
+	if InCombatLockdown() or not CDB then return end
+	local list = CurrentList()
+	wipe(shown)
+	for i = 1, MAX do
+		if list[i] then shown[#shown + 1] = { index = i, slice = list[i] } end
+	end
+	local n = #shown
+	local phase = Phase()
+	for pos, b in ipairs(sliceButtons) do
+		for _, a in ipairs(ATTRS) do b:SetAttribute(a, nil) end
+		local e = shown[pos]
+		if e then
+			e.r = Resolve(e.slice) or {}
+			local a = math.rad(AngleOf(pos, n))
+			b:ClearAllPoints()
+			b:SetPoint("CENTER", wheel, "CENTER", math.sin(a) * RADIUS, math.cos(a) * RADIUS)
+			for k, v in pairs(e.r.attrs or {}) do b:SetAttribute(k, v) end
+			b:SetAttribute("pressphase", phase)
+			if e.r.text then
+				b.icon:Hide()
+				b.text:SetText(e.r.text)
+			else
+				b.icon:SetTexture(e.r.icon or TEXT_ICON)
+				b.icon:Show()
+				b.text:SetText("")
+			end
+			b.icon:SetDesaturated(e.r.missing and true or false)
+			b.count:SetText((e.r.count and e.r.count > 1) and e.r.count or "")
+			b.folder:SetShown(e.r.folder and true or false)
+			b.pos = pos
+			b:Show()
+		else
+			b:Hide()
+		end
+	end
+	wTitle:SetText(page and (CDB.slices[page] and CDB.slices[page].name or "Folder") or "Gamepad Wheel")
+	wHint:SetText(GetBindingText("PAD1") .. ": use    " .. GetBindingText("PAD2") .. ": "
+		.. (page and "back" or "close") .. "    " .. (DB.stick == "Left" and "Left" or "Right") .. " stick: choose")
+	if n == 0 then
+		for _, b in ipairs(sliceButtons) do b.ring:Hide() end
+		SetOverrideBindingClick(navOwner, true, "PAD1", "GamepadWheelNav", "Back")
+		GW.Select(nil)
+	else
+		if selected > n then selected = 1 end
+		GW.Select(selected)
+	end
+end
+
+-- Insecure helper the d-pad and B click while the wheel is open.
+local DIR = { Up = 0, Right = 90, Down = 180, Left = 270 }
+local nav = CreateFrame("Button", "GamepadWheelNav", UIParent)
+nav:RegisterForClicks("AnyDown")
+nav:SetScript("OnClick", function(_, button)
+	if button == "Back" then GW.Back(); return end
+	local pos = DIR[button] and Nearest(DIR[button])
+	if pos then GW.Select(pos) end
+end)
+
+local function BindNav()
+	ClearOverrideBindings(navOwner)
+	SetOverrideBindingClick(navOwner, true, "PADDUP", "GamepadWheelNav", "Up")
+	SetOverrideBindingClick(navOwner, true, "PADDRIGHT", "GamepadWheelNav", "Right")
+	SetOverrideBindingClick(navOwner, true, "PADDDOWN", "GamepadWheelNav", "Down")
+	SetOverrideBindingClick(navOwner, true, "PADDLEFT", "GamepadWheelNav", "Left")
+	SetOverrideBindingClick(navOwner, true, "PAD2", "GamepadWheelNav", "Back")
+	SetOverrideBindingClick(navOwner, true, "ESCAPE", "GamepadWheelNav", "Back")
+end
+
+function GW.Open()
+	if not CDB then return end
+	if InCombatLockdown() then Print("The wheel works out of combat only."); return end
+	page, selected = nil, lastRootPos or 1
+	wheel:Show()
+	BindNav()
+	GW.Layout()
+end
+
+function GW.Close()
+	if InCombatLockdown() then return end
+	ClearOverrideBindings(navOwner)
+	wheel:Hide()
+end
+
+function GW.Toggle()
+	if wheel:IsShown() then GW.Close() else GW.Open() end
+end
+
+function GW.OpenFolder(index)
+	if InCombatLockdown() then return end
+	lastRootPos = selected
+	page, selected = index, 1
+	GW.Layout()
+end
+
+function GW.Back()
+	if InCombatLockdown() then return end
+	if page then
+		page, selected = nil, lastRootPos or 1
+		GW.Layout()
+	else
+		GW.Close()
+	end
+end
+
+-- A slice was pressed (A, Enter or a mouse click). The secure button has
+-- already done its action; this handles folders, missing things and closing.
+function GW.SliceUsed(pos)
+	local e = pos and shown[pos]
+	if not e or not e.r then return end
+	if e.r.folder then
+		C_Timer.After(0, function() GW.OpenFolder(e.index) end)
+	elseif e.r.missing then
+		Print(e.r.missing)
+	else
+		if not page then lastRootPos = pos end
+		C_Timer.After(0, GW.Close)
+	end
+end
+
+---------------------------------------------------------------------------
+-- Reading the stick while the wheel is open
+---------------------------------------------------------------------------
+local stickLive = {}  -- latest values from OnGamePadStick, by stick name
+
+local function MappedSticks()
+	local ok, sticks = pcall(function()
+		local dev = C_GamePad.GetActiveDeviceID()
+		local st = dev and C_GamePad.GetDeviceMappedState(dev)
+		return st and st.sticks
+	end)
+	return ok and sticks or nil
+end
+
+local function ReadStick()
+	local sticks = MappedSticks()
+	local s = sticks and sticks[DB.stick == "Left" and 1 or 2]
+	if s and s.x then return s.x, s.y end
+	s = stickLive[DB.stick]
+	if s then return s.x, s.y end
+end
+GW.MappedSticks = MappedSticks
+
+if wheel.EnableGamePadStick then
+	wheel:SetScript("OnGamePadStick", function(_, stick, x, y)
+		stickLive[stick] = { x = x, y = y }
+	end)
+end
+
+wheel:SetScript("OnShow", function(self)
+	-- Keeps the stick from also turning the camera while you choose.
+	if self.EnableGamePadStick then pcall(self.EnableGamePadStick, self, true) end
+end)
+wheel:SetScript("OnHide", function(self)
+	if self.EnableGamePadStick then pcall(self.EnableGamePadStick, self, false) end
+	wipe(stickLive)
+end)
+
+wheel:SetScript("OnUpdate", function()
+	local x, y = ReadStick()
+	if x and y and (x * x + y * y) > DEAD * DEAD then
+		local pos = Nearest(math.deg(math.atan2(x, y)) % 360)
+		if pos and pos ~= selected then GW.Select(pos) end
+	end
+end)
+
+-- The wheel button presses this (through its slot macro or binding).
+local openBtn = CreateFrame("Button", OPEN_BUTTON, UIParent)
+openBtn:SetSize(1, 1)
+openBtn:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 0, 0)
+openBtn:SetAlpha(0)
+openBtn:EnableMouse(false)
+openBtn:RegisterForClicks("AnyDown", "AnyUp")
+openBtn:SetScript("OnClick", function(_, _, down)
+	if down ~= nil and down ~= Phase() then return end
+	GW.Toggle()
+end)
+
+---------------------------------------------------------------------------
+-- Forever's gamepad bar (same approach as Gamepad Fishing). The d-pad and
+-- face buttons are "...TopBarActionButton1-8" in two groups of four: d-pad on
+-- the left, face buttons on the right. The bar changes what they hold for
+-- LT/RT layers.
+---------------------------------------------------------------------------
+local SIDE = {
+	PADDUP = { "dpad", "top" }, PADDDOWN = { "dpad", "bottom" },
+	PADDLEFT = { "dpad", "left" }, PADDRIGHT = { "dpad", "right" },
+	PAD4 = { "face", "top" }, PAD1 = { "face", "bottom" },
+	PAD3 = { "face", "left" }, PAD2 = { "face", "right" },
+}
+
+local barCache = {}
+local barAll = {}
+
+local function BarButtonSized(f)
+	if not (f and f.IsVisible and f:IsVisible()) then return false end
+	local w, h = f:GetSize()
+	return w and h and w >= 8 and h >= 8 and w <= 100 and h <= 100
+end
+
+local lastScan = 0
+local function ScanBar(force)
+	if not force and GetTime() - lastScan < 5 then return end
+	lastScan = GetTime()
+	wipe(barCache)
+	wipe(barAll)
+	local groups = {}
+	local getName = UIParent.GetName
+	local f = EnumerateFrames()
+	while f do
+		local ok, name = pcall(getName, f)
+		if ok and name and name:find("^GamepadMainActionBarFrame") and name:find("ActionButton%d+$") then
+			barAll[#barAll + 1] = f
+			local n = name:match("TopBarActionButton(%d+)$")
+			if n and BarButtonSized(f) then
+				local g = math.floor((tonumber(n) - 1) / 4) + 1
+				groups[g] = groups[g] or {}
+				local x, y = f:GetCenter()
+				if x and y then table.insert(groups[g], { f = f, x = x, y = y }) end
+			end
+		end
+		f = EnumerateFrames(f)
+	end
+	local list = {}
+	for _, g in pairs(groups) do
+		if #g >= 2 then
+			local sx = 0
+			for _, b in ipairs(g) do sx = sx + b.x end
+			g.x = sx / #g
+			list[#list + 1] = g
+		end
+	end
+	if #list < 2 then return end
+	table.sort(list, function(a, b) return a.x < b.x end)
+	local named = { dpad = list[1], face = list[#list] }
+	for base, where in pairs(SIDE) do
+		local best
+		for _, b in ipairs(named[where[1]]) do
+			local side = where[2]
+			if not best
+				or (side == "top" and b.y > best.y) or (side == "bottom" and b.y < best.y)
+				or (side == "left" and b.x < best.x) or (side == "right" and b.x > best.x) then
+				best = b
+			end
+		end
+		barCache[base] = best and best.f
+	end
+end
+
+local function BarButtonFor(base)
+	if not SIDE[base] then return nil end
+	local f = barCache[base]
+	if not BarButtonSized(f) then
+		ScanBar()
+		f = barCache[base]
+	end
+	return BarButtonSized(f) and f or nil
+end
+
+local function FrameAction(f)
+	local a = f and rawget(f, "action")
+	if type(a) ~= "number" and f and f.GetAttribute then a = f:GetAttribute("action") end
+	return (type(a) == "number" and a > 0) and a or nil
+end
+
+local function HeldLayer()
+	local ok, layer = pcall(function()
+		local dev = C_GamePad.GetActiveDeviceID()
+		local state = dev and C_GamePad.GetDeviceMappedState(dev)
+		if not state then return nil end
+		local function Held(binding)
+			local i = C_GamePad.ButtonBindingToIndex(binding)
+			return i and state.buttons[i + 1] or false
+		end
+		local lt, rt = Held("PADLTRIGGER"), Held("PADRTRIGGER")
+		if lt and rt then return "LT+RT" end
+		return (lt and "LT") or (rt and "RT") or nil
+	end)
+	return ok and layer or nil
+end
+
+local function LayerText(layer)
+	return (layer:gsub("LT", GetBindingText("PADLTRIGGER")):gsub("RT", GetBindingText("PADRTRIGGER")))
+end
+
+local function ButtonText(b)
+	if not b then return "not set" end
+	if b.slot and not b.key then
+		return (b.layer and (LayerText(b.layer) .. " layer, ") or "") .. "bar slot " .. b.slot
+	end
+	if b.slot and b.layer then return LayerText(b.layer) .. " + " .. GetBindingText(b.key) end
+	if b.slot then
+		local f = BarButtonFor(b.key)
+		local onLayer = f and FrameAction(f) and FrameAction(f) ~= b.slot
+		return GetBindingText(b.key) .. (onLayer and " (trigger layer)" or "")
+	end
+	return GetBindingText(b.key)
+end
+GW.ButtonText = function() return ButtonText(CDB and CDB.button) end
+
+---------------------------------------------------------------------------
+-- The wheel button's slot macro
+---------------------------------------------------------------------------
+local function Pickup(kind, idOrName)
+	if kind == "spell" then
+		((C_Spell and C_Spell.PickupSpell) or PickupSpell)(idOrName)
+	elseif kind == "macro" then
+		local i = GetMacroIndexByName(idOrName)
+		if i and i > 0 then PickupMacro(i) end
+	elseif kind == "item" then
+		((C_Item and C_Item.PickupItem) or PickupItem)(idOrName)
+	end
+end
+
+local function ReadSlot(slot)
+	if not HasAction(slot) then return { kind = "empty" } end
+	local kind, id = GetActionInfo(slot)
+	if kind == "spell" then return { kind = "spell", id = id } end
+	if kind == "macro" then
+		local name = GetActionText(slot)
+		if name == MACRO then return { kind = "empty" } end
+		return { kind = "macro", name = name }
+	end
+	if kind == "item" then return { kind = "item", id = id } end
+	return { kind = kind or "unknown", id = id }
+end
+
+local function HoldsOurs(slot)
+	return HasAction(slot) and GetActionInfo(slot) == "macro" and GetActionText(slot) == MACRO
+end
+
+local function EnsureMacro()
+	local body = "/click " .. OPEN_BUTTON .. " LeftButton" .. (Phase() and " true" or "")
+	local icon = "INV_Misc_Bag_08"
+	local idx = GetMacroIndexByName(MACRO)
+	if idx and idx > 0 then
+		local _, _, curBody = GetMacroInfo(idx)
+		if curBody ~= body then EditMacro(idx, MACRO, icon, body) end
+		return idx
+	end
+	local _, numChar = GetNumMacros()
+	if numChar >= (MAX_CHARACTER_MACROS or 30) then return nil end
+	return CreateMacro(MACRO, icon, body, true)
+end
+
+-- Put the slot back the way it was before Gamepad Wheel.
+local function RestoreSlot()
+	local b = CDB and CDB.button
+	if not (b and b.slot) or InCombatLockdown() then return end
+	if HoldsOurs(b.slot) then
+		local o = b.orig or { kind = "empty" }
+		if GetCursorInfo() then ClearCursor() end
+		if o.kind == "empty" then
+			PickupAction(b.slot)
+		else
+			Pickup(o.kind, o.kind == "macro" and o.name or o.id)
+			PlaceAction(b.slot)
+		end
+		ClearCursor()
+	end
+end
+
+function GW.SyncSlot()
+	if not CDB or InCombatLockdown() then return end
+	if GetCursorInfo() then C_Timer.After(0.5, GW.SyncSlot); return end
+	local b = CDB.button
+	if b and b.slot then
+		if not HoldsOurs(b.slot) then
+			b.orig = ReadSlot(b.slot)
+			local idx = EnsureMacro()
+			if idx then
+				PickupMacro(idx)
+				PlaceAction(b.slot)
+				ClearCursor()
+			else
+				Print("Your character macro slots are full; free one so Gamepad Wheel can use the bar.")
+			end
+		else
+			EnsureMacro()
+		end
+	else
+		local idx = GetMacroIndexByName(MACRO)
+		if idx and idx > 0 then DeleteMacro(idx) end
+	end
+end
+
+local keyOwner = CreateFrame("Frame")
+function GW.ApplyKeys()
+	if not CDB or InCombatLockdown() then return end
+	ClearOverrideBindings(keyOwner)
+	local b = CDB.button
+	if b and not b.slot and b.key then
+		SetOverrideBindingClick(keyOwner, true, b.key, OPEN_BUTTON, "LeftButton")
+	end
+end
+
+function GW.Refresh()
+	GW.SyncSlot()
+	GW.ApplyKeys()
+end
+
+---------------------------------------------------------------------------
+-- Picking the wheel button (same as Gamepad Fishing): press a d-pad / face
+-- button (holding a trigger for a layer) and the gamepad bar tells us which
+-- slot that is. Anything else gets a plain binding.
+---------------------------------------------------------------------------
+-- The settings page (Settings.lua) replaces GW.RefreshPanel with its own.
+GW.RefreshPanel = function() end
+local function RefreshPanel() GW.RefreshPanel() end
+
+local picking, pickStart, reopenSettings
+local catcher = CreateFrame("Frame", nil, UIParent)
+catcher:SetFrameStrata("DIALOG")
+catcher:Hide()
+local watcher = CreateFrame("Frame")
+watcher:Hide()
+
+local function StopPick()
+	picking = nil
+	if reopenSettings then
+		reopenSettings = nil
+		C_Timer.After(0.1, function() if GW.OpenSettings then GW.OpenSettings() end end)
+	end
+	catcher:SetScript("OnKeyDown", nil)
+	catcher:EnableKeyboard(false)
+	if catcher.SetPropagateKeyboardInput then catcher:SetPropagateKeyboardInput(true) end
+	catcher:Hide()
+	watcher:Hide()
+	RefreshPanel()
+end
+
+local function Assign(b)
+	RestoreSlot()
+	CDB.button = b
+	GW.Refresh()
+	Print("Wheel button: " .. ButtonText(b))
+	RefreshPanel()
+end
+
+local function SlotPicked(slot, f)
+	if not picking or not slot or GetTime() - pickStart < 0.3 then return end
+	local base
+	for k, bf in pairs(barCache) do
+		if bf == f or (not f and FrameAction(bf) == slot) then base = k end
+	end
+	local layer = HeldLayer()
+	StopPick()
+	Assign({ slot = slot, key = base, layer = layer })
+end
+
+hooksecurefunc("UseAction", function(slot)
+	if picking and type(slot) == "number" then SlotPicked(slot, nil) end
+end)
+
+local hooked, wasPushed = {}, {}
+watcher:SetScript("OnUpdate", function()
+	if not picking then watcher:Hide(); return end
+	if GetTime() - pickStart > 15 then
+		Print("No button pressed; picking cancelled.")
+		StopPick()
+		return
+	end
+	for _, f in ipairs(barAll) do
+		if f and not hooked[f] then
+			hooked[f] = true
+			f:HookScript("OnClick", function(self) SlotPicked(FrameAction(self), self) end)
+		end
+		local pushed = f and f.GetButtonState and f:GetButtonState() == "PUSHED"
+		if pushed and not wasPushed[f] then
+			wasPushed[f] = true
+			SlotPicked(FrameAction(f), f)
+			if not picking then return end
+		elseif not pushed then
+			wasPushed[f] = nil
+		end
+	end
+end)
+
+local IGNORE = {
+	LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LALT = true, RALT = true,
+	LMETA = true, RMETA = true, UNKNOWN = true,
+	PADLTRIGGER = true, PADRTRIGGER = true,
+}
+
+local function Catch(self, key)
+	if not picking then return end
+	if IGNORE[key] or SIDE[key] then
+		if self.SetPropagateKeyboardInput then self:SetPropagateKeyboardInput(true) end
+		return
+	end
+	if self.SetPropagateKeyboardInput then self:SetPropagateKeyboardInput(false) end
+	StopPick()
+	if key == "ESCAPE" then Print("Cancelled."); return end
+	local combo = (IsAltKeyDown() and "ALT-" or "") .. (IsControlKeyDown() and "CTRL-" or "")
+		.. (IsShiftKeyDown() and "SHIFT-" or "") .. key
+	Assign({ key = combo })
+end
+
+function GW.StartPick()
+	if InCombatLockdown() then Print("Can't change buttons in combat."); return end
+	GW.Close()
+	picking = "openKey"
+	pickStart = GetTime()
+	ScanBar(true)
+	wipe(wasPushed)
+	for _, f in ipairs(barAll) do
+		if f.GetButtonState and f:GetButtonState() == "PUSHED" then wasPushed[f] = true end
+	end
+	if SettingsPanel and SettingsPanel:IsShown() then
+		reopenSettings = true
+		HideUIPanel(SettingsPanel)
+	end
+	Print("Press the button for the wheel now (hold LT or RT for that layer). Pick an empty bar slot: whatever is there is replaced until you clear it.")
+	catcher:Show()
+	catcher:SetScript("OnKeyDown", Catch)
+	catcher:EnableKeyboard(true)
+	watcher:Show()
+	RefreshPanel()
+end
+
+function GW.IsPicking() return picking ~= nil end
+
+function GW.ClearButton()
+	if InCombatLockdown() then Print("Can't change buttons in combat."); return end
+	RestoreSlot()
+	CDB.button = nil
+	GW.Refresh()
+	RefreshPanel()
+end
+
+function GW.Reset()
+	if InCombatLockdown() then Print("Can't reset in combat."); return end
+	GW.Close()
+	RestoreSlot()
+	CDB.button = nil
+	local idx = GetMacroIndexByName(MACRO)
+	if idx and idx > 0 then DeleteMacro(idx) end
+	ClearOverrideBindings(keyOwner)
+	GW.Refresh()
+	RefreshPanel()
+	Print("Reset: the wheel button is cleared and your bar slot is back the way it was. Your wheel's slices are kept.")
+end
+
+function GW.ResetLayout()
+	if InCombatLockdown() then Print("Can't change the wheel in combat."); return end
+	CDB.slices = DeepCopy(PRESET)
+	GW.editFolder = nil
+	if wheel:IsShown() then GW.Close() end
+	RefreshPanel()
+	Print("The wheel is back to the default slices.")
+end
+
+---------------------------------------------------------------------------
+-- Editing slices (used by the settings page)
+---------------------------------------------------------------------------
+GW.editFolder = nil  -- nil = editing the main wheel, or a folder's index
+
+local function EditList()
+	if GW.editFolder then
+		local f = CDB.slices[GW.editFolder]
+		if f and f.kind == "folder" then
+			f.slices = f.slices or {}
+			return f.slices
+		end
+		GW.editFolder = nil
+	end
+	return CDB.slices
+end
+GW.EditList = EditList
+
+local function AfterEdit()
+	if wheel:IsShown() then GW.Layout() end
+	RefreshPanel()
+end
+
+local function Short(text)
+	local t = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	-- "/wave" -> "Wave"; "/s Hello there" -> "Hello there"
+	local rest = t:match("^/%S+%s+(.+)$")
+	local word = rest or t:match("^/(%S+)") or t
+	word = word:sub(1, 1):upper() .. word:sub(2)
+	if #word > 12 then word = word:sub(1, 11) .. "..." end
+	return word
+end
+
+-- What's on the cursor, as a slice (nil if it can't go on the wheel).
+local function CursorSlice()
+	local kind, a1, a2, a3, a4 = GetCursorInfo()
+	if not kind then return nil end
+	if kind == "spell" then
+		local id = a4 or a3
+		if type(id) ~= "number" then return nil, "Couldn't read that spell." end
+		return { kind = "spell", id = id }
+	elseif kind == "item" then
+		if IsToy(a1) then return { kind = "toy", id = a1 } end
+		return { kind = "item", id = a1 }
+	elseif kind == "macro" then
+		local name = GetMacroInfo(a1)
+		if name then return { kind = "macro", name = name } end
+	elseif kind == "mount" then
+		local spellID
+		if C_MountJournal then
+			if C_MountJournal.GetMountInfoByID then spellID = select(2, C_MountJournal.GetMountInfoByID(a1)) end
+			if not spellID and C_MountJournal.GetDisplayedMountInfo then
+				spellID = select(2, C_MountJournal.GetDisplayedMountInfo(a2 or a1))
+			end
+		end
+		if spellID then return { kind = "spell", id = spellID } end
+		return nil, "Couldn't read that mount."
+	elseif kind == "companion" then
+		local spellID = GetCompanionInfo and select(3, GetCompanionInfo(a2, a1))
+		if spellID then return { kind = "spell", id = spellID } end
+		return nil, "Couldn't read that companion."
+	end
+	return nil, "That can't go on the wheel. Try a spell, item, toy, macro or mount."
+end
+
+-- Drop whatever's on the cursor onto slot i. Dropped on a folder (on the
+-- main wheel), it goes into the folder's first free slot.
+function GW.DropOn(i)
+	if InCombatLockdown() then Print("Can't change the wheel in combat."); return end
+	local s, err = CursorSlice()
+	if not s then
+		if err then Print(err) end
+		ClearCursor()
+		return
+	end
+	ClearCursor()
+	local list = EditList()
+	local cur = list[i]
+	if cur and cur.kind == "folder" then
+		cur.slices = cur.slices or {}
+		for j = 1, MAX do
+			if not cur.slices[j] then
+				cur.slices[j] = s
+				Print("Added to " .. (cur.name or "the folder") .. ".")
+				AfterEdit()
+				return
+			end
+		end
+		Print((cur.name or "That folder") .. " is full (8 slices).")
+		return
+	end
+	list[i] = s
+	AfterEdit()
+end
+
+function GW.SetSlice(i, s)
+	if InCombatLockdown() then Print("Can't change the wheel in combat."); return end
+	EditList()[i] = s
+	AfterEdit()
+end
+
+function GW.SetCommand(i, text)
+	text = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if text == "" or text == "/" then return end
+	if not text:find("^/") then text = "/" .. text end
+	GW.SetSlice(i, { kind = "command", text = text, label = Short(text) })
+end
+
+function GW.SetFolder(i, name)
+	name = (name or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if name == "" then return end
+	local list = EditList()
+	if list[i] and list[i].kind == "folder" then
+		list[i].name = name
+		AfterEdit()
+	else
+		GW.SetSlice(i, { kind = "folder", name = name, slices = {} })
+	end
+end
+
+function GW.Move(i, dir)
+	if InCombatLockdown() then return end
+	local j = i + dir
+	if j < 1 or j > MAX then return end
+	local list = EditList()
+	list[i], list[j] = list[j], list[i]
+	AfterEdit()
+end
+
+function GW.Clear(i)
+	if InCombatLockdown() then Print("Can't change the wheel in combat."); return end
+	local list = EditList()
+	local s = list[i]
+	if s and s.kind == "folder" and CountSlices(s.slices) > 0 then
+		local d = StaticPopup_Show("GAMEPADWHEEL_CLEARFOLDER", s.name or "this folder")
+		if d then d.data = i end
+		return
+	end
+	list[i] = nil
+	AfterEdit()
+end
+
+function GW.ClearNow(i)
+	EditList()[i] = nil
+	AfterEdit()
+end
+
+-- How a slice reads in the settings list.
+function GW.Describe(s)
+	if not s then return "|cff808080(empty)|r" end
+	if s.kind == "smart" then
+		local def = SMART[s.smart]
+		return (def and def.label or "?") .. " |cff808080(smart)|r"
+	elseif s.kind == "folder" then
+		return "|cffffd100" .. (s.name or "Folder") .. "|r |cff808080(folder, " .. CountSlices(s.slices) .. " inside)|r"
+	elseif s.kind == "command" then
+		return (s.label or "") .. "  |cff808080" .. (s.text or "") .. "|r"
+	elseif s.kind == "macro" then
+		return (s.name or "?") .. " |cff808080(macro)|r"
+	elseif s.kind == "toy" then
+		return (ItemName(s.id) or ("toy " .. s.id)) .. " |cff808080(toy)|r"
+	elseif s.kind == "item" then
+		return ItemName(s.id) or ("item " .. s.id)
+	elseif s.kind == "spell" then
+		return SpellName(s.id) or ("spell " .. s.id)
+	end
+	return "?"
+end
+
+function GW.IconFor(s)
+	local r = s and Resolve(s)
+	if not r then return nil end
+	if r.text then return TEXT_ICON end
+	return r.icon
+end
+
+GW.SMART, GW.SMART_ORDER, GW.MAX = SMART, SMART_ORDER, MAX
+
+---------------------------------------------------------------------------
+-- Events
+---------------------------------------------------------------------------
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("ADDON_LOADED")
+ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+ev:RegisterEvent("PLAYER_LOGOUT")
+ev:RegisterEvent("PLAYER_REGEN_DISABLED")
+ev:RegisterEvent("PLAYER_REGEN_ENABLED")
+ev:RegisterEvent("BAG_UPDATE_DELAYED")
+ev:RegisterEvent("CVAR_UPDATE")
+
+local refreshQueued = false
+local function QueueRefresh()
+	if refreshQueued then return end
+	refreshQueued = true
+	C_Timer.After(0.2, function()
+		refreshQueued = false
+		GW.Refresh()
+	end)
+end
+
+ev:SetScript("OnEvent", function(_, event, arg1)
+	if event == "ADDON_LOADED" then
+		if arg1 ~= ADDON then return end
+		GamepadWheelDB = GamepadWheelDB or {}
+		GamepadWheelCharDB = GamepadWheelCharDB or {}
+		DB, CDB = GamepadWheelDB, GamepadWheelCharDB
+		for k, v in pairs(DEFAULTS) do if DB[k] == nil then DB[k] = v end end
+		for k, v in pairs(CHAR_DEFAULTS) do if CDB[k] == nil then CDB[k] = v end end
+		if CDB.slices == nil then CDB.slices = DeepCopy(PRESET) end
+		GW.DB, GW.CDB = DB, CDB
+		ev:UnregisterEvent("ADDON_LOADED")
+
+	elseif not DB then
+		return
+
+	elseif event == "PLAYER_ENTERING_WORLD" then
+		GW.Refresh()
+		-- The gamepad bar finishes setting up a moment after login.
+		C_Timer.After(2, GW.Refresh)
+
+	elseif event == "PLAYER_LOGOUT" then
+		-- Leave the bars clean in case the addon is turned off.
+		RestoreSlot()
+
+	elseif event == "PLAYER_REGEN_DISABLED" then
+		-- Fires just before combat locks things down: close the wheel now.
+		GW.Close()
+
+	elseif event == "PLAYER_REGEN_ENABLED" then
+		QueueRefresh()
+
+	elseif event == "BAG_UPDATE_DELAYED" then
+		if wheel:IsShown() then GW.Layout() end
+
+	elseif event == "CVAR_UPDATE" then
+		if arg1 and tostring(arg1):lower():find("actionbuttonusekeydown") then QueueRefresh() end
+	end
+end)
+
+---------------------------------------------------------------------------
+-- /gwheel debug: everything useful for a bug report, in a box you can copy,
+-- plus a live readout of both sticks.
+---------------------------------------------------------------------------
+local debugFrame
+local function ShowDebug()
+	local lines = {}
+	local function Add(fn)
+		local ok, text = pcall(fn)
+		lines[#lines + 1] = ok and tostring(text) or ("(error: " .. tostring(text) .. ")")
+	end
+	Add(function()
+		local meta = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+		local version, build, _, iface = GetBuildInfo()
+		return "Gamepad Wheel " .. tostring(meta and meta(ADDON, "Version")) .. "   Client: " .. tostring(version)
+			.. " (" .. tostring(build) .. "), interface " .. tostring(iface)
+	end)
+	Add(function()
+		local b = CDB.button
+		local line = "Wheel button: " .. ButtonText(b)
+		if b and b.slot then
+			line = line .. " | slot " .. b.slot .. " (holds ours: " .. tostring(HoldsOurs(b.slot)) .. ")"
+				.. " | before: " .. tostring(b.orig and b.orig.kind) .. " " .. tostring(b.orig and (b.orig.name or b.orig.id))
+		elseif b then
+			line = line .. " | plain binding " .. tostring(b.key)
+		end
+		return line
+	end)
+	Add(function()
+		local idx = GetMacroIndexByName(MACRO)
+		local body = idx and idx > 0 and select(3, GetMacroInfo(idx))
+		return MACRO .. " macro: " .. (body and (body:gsub("\n", " | ")) or "none")
+	end)
+	Add(function()
+		return "Stick: " .. tostring(DB.stick) .. "   EnableGamePadStick: " .. tostring(wheel.EnableGamePadStick ~= nil)
+			.. "   Mapped sticks: " .. tostring(MappedSticks() and #MappedSticks() or "none")
+			.. "   ActionButtonUseKeyDown: " .. tostring(GetCVar("ActionButtonUseKeyDown"))
+	end)
+	for _, key in ipairs(SMART_ORDER) do
+		Add(function()
+			local r = Resolve({ kind = "smart", smart = key })
+			return "Smart " .. key .. ": " .. tostring(r.sub or r.name) .. (r.missing and (" (" .. r.missing .. ")") or "")
+				.. " | " .. tostring(r.attrs and (r.attrs.item or r.attrs.macrotext and r.attrs.macrotext:gsub("\n", " | ")))
+		end)
+	end
+	Add(function() return "Food buff name: " .. tostring(FOOD) .. "   Drink buff name: " .. tostring(DRINK)
+		.. "   Mount journal: " .. tostring(HasJournalMounts()) .. "   Bag mount: " .. tostring(BagMount()) end)
+	for i = 1, MAX do
+		Add(function()
+			local s = CDB.slices[i]
+			local line = "Slice " .. i .. ": " .. (s and (s.kind .. " " .. tostring(s.smart or s.name or s.id or s.text)) or "empty")
+			if s and s.kind == "folder" then
+				local parts = {}
+				for j = 1, MAX do
+					local c = s.slices and s.slices[j]
+					if c then parts[#parts + 1] = c.kind .. ":" .. tostring(c.smart or c.name or c.id or c.text) end
+				end
+				line = line .. " [" .. table.concat(parts, ", ") .. "]"
+			end
+			return line
+		end)
+	end
+	Add(function() return "Triggers held now: " .. tostring(HeldLayer()) end)
+
+	if not debugFrame then
+		local f = CreateFrame("Frame", "GamepadWheelDebug", UIParent, "BackdropTemplate")
+		f:SetSize(660, 340)
+		f:SetPoint("CENTER")
+		f:SetFrameStrata("DIALOG")
+		f:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+			edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+			tile = true, tileSize = 32, edgeSize = 24, insets = { left = 6, right = 6, top = 6, bottom = 6 } })
+		f:EnableMouse(true)
+		local sf = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
+		sf:SetPoint("TOPLEFT", 16, -16)
+		sf:SetPoint("BOTTOMRIGHT", -34, 66)
+		local eb = CreateFrame("EditBox", nil, sf)
+		eb:SetMultiLine(true)
+		eb:SetFontObject(ChatFontNormal)
+		eb:SetWidth(600)
+		eb:SetAutoFocus(true)
+		eb:SetScript("OnEscapePressed", function() f:Hide() end)
+		sf:SetScrollChild(eb)
+		local live = f:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+		live:SetPoint("BOTTOMLEFT", 18, 44)
+		f:SetScript("OnUpdate", function()
+			local sticks = MappedSticks()
+			local parts = {}
+			for i, s in ipairs(sticks or {}) do
+				parts[#parts + 1] = string.format("%d = (%.2f, %.2f)", i, s.x or 0, s.y or 0)
+			end
+			live:SetText("Sticks now (move one to test): " .. (#parts > 0 and table.concat(parts, "   ") or "none"))
+		end)
+		local close = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+		close:SetSize(90, 24)
+		close:SetPoint("BOTTOM", 0, 12)
+		close:SetText(CLOSE or "Close")
+		close:SetScript("OnClick", function() f:Hide() end)
+		f.eb = eb
+		debugFrame = f
+	end
+	debugFrame.eb:SetText(table.concat(lines, "\n"))
+	debugFrame:Show()
+	debugFrame.eb:SetFocus()
+	debugFrame.eb:HighlightText()
+end
+
+---------------------------------------------------------------------------
+-- Slash commands
+---------------------------------------------------------------------------
+SLASH_GAMEPADWHEEL1 = "/gamepadwheel"
+SLASH_GAMEPADWHEEL2 = "/gwheel"
+SlashCmdList.GAMEPADWHEEL = function(msg)
+	local cmd = (msg or ""):lower():match("^%s*(%S*)")
+	if cmd == "open" then
+		GW.Toggle()
+	elseif cmd == "bind" or cmd == "button" then
+		GW.StartPick()
+	elseif cmd == "reset" then
+		StaticPopup_Show("GAMEPADWHEEL_RESET")
+	elseif cmd == "debug" then
+		local ok, err = pcall(ShowDebug)
+		if not ok then Print("Debug failed: " .. tostring(err)) end
+	else
+		if GW.OpenSettings then GW.OpenSettings() end
+	end
+end
+
+-- Minimap addon menu entry (see the .toc).
+function GamepadWheel_OnAddonCompartmentClick()
+	if GW.OpenSettings then GW.OpenSettings() end
+end
+
+function GamepadWheel_OnAddonCompartmentEnter(_, menuButton)
+	GameTooltip:SetOwner(menuButton, "ANCHOR_LEFT")
+	GameTooltip:SetText("Gamepad Wheel")
+	if CDB then
+		GameTooltip:AddDoubleLine("Wheel button", ButtonText(CDB.button), 0.8, 0.8, 0.8, 1, 1, 1)
+	end
+	GameTooltip:AddLine("Click to edit the wheel.", 0.8, 0.8, 0.8)
+	GameTooltip:Show()
+end
+
+function GamepadWheel_OnAddonCompartmentLeave()
+	GameTooltip:Hide()
+end

@@ -1,0 +1,14 @@
+## Interface: 16001
+## Title: Gamepad Wheel
+## Notes: A radial wheel for WoW Forever's gamepad UI: food, drink, mounts, hearthstone, toys, emotes and anything else you don't want on a button. One button opens it, the stick picks, A uses.
+## Author: aletail
+## Version: @project-version@
+## IconTexture: Interface\Icons\INV_Misc_Bag_08
+## AddonCompartmentFunc: GamepadWheel_OnAddonCompartmentClick
+## AddonCompartmentFuncOnEnter: GamepadWheel_OnAddonCompartmentEnter
+## AddonCompartmentFuncOnLeave: GamepadWheel_OnAddonCompartmentLeave
+## SavedVariables: GamepadWheelDB
+## SavedVariablesPerCharacter: GamepadWheelCharDB
+
+GamepadWheel.lua
+Settings.lua
