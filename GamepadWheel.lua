@@ -327,6 +327,12 @@ if not Atlas(wBackground, "gamepad-radial-menu-wheelbg", true) then
 	wBackground:AddMaskTexture(mask)
 end
 
+-- Secure buttons can't be anchored to textures, so the slices hang off this
+-- invisible frame at the wheel art's center.
+local wCenter = CreateFrame("Frame", nil, wheel)
+wCenter:SetSize(1, 1)
+wCenter:SetPoint("CENTER", wheel, "CENTER", 0, 10)
+
 local wHighlight = wheel:CreateTexture(nil, "OVERLAY", nil, -2)
 if not Atlas(wHighlight, "gamepad-radial-menu-selected", true) then
 	wHighlight:SetSize(90, 90)
@@ -416,7 +422,7 @@ for i = 1, MAX do
 	local ix, iy, hx, hy, rot, lx, ly = SegmentGeometry(i)
 	local b = CreateFrame("Button", "GamepadWheelSlice" .. i, wheel, "SecureActionButtonTemplate, SecureHandlerBaseTemplate")
 	b:SetSize(56, 56)
-	b:SetPoint("CENTER", wBackground, "CENTER", ix, iy)
+	b:SetPoint("CENTER", wCenter, "CENTER", ix, iy)
 	b:RegisterForClicks("AnyDown", "AnyUp")
 	b:SetAttribute("pressphase", true)
 	b:WrapScript(b, "OnClick", PRESS)
