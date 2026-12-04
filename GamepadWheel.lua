@@ -467,6 +467,7 @@ local function BindNav()
 end
 
 function GW.Open()
+	GW.Step("open wheel")
 	if not CDB then return end
 	if InCombatLockdown() then Print("The wheel works out of combat only."); return end
 	page, selected = nil, lastRootPos or 1
@@ -476,6 +477,7 @@ function GW.Open()
 end
 
 function GW.Close()
+	GW.Step("close wheel")
 	if InCombatLockdown() then return end
 	ClearOverrideBindings(navOwner)
 	wheel:Hide()
@@ -486,6 +488,7 @@ function GW.Toggle()
 end
 
 function GW.OpenFolder(index)
+	GW.Step("open folder")
 	if InCombatLockdown() then return end
 	lastRootPos = selected
 	page, selected = index, 1
@@ -505,6 +508,7 @@ end
 -- A slice was pressed (A, Enter or a mouse click). The secure button has
 -- already done its action; this handles folders, missing things and closing.
 function GW.SliceUsed(pos)
+	GW.Step("used slice " .. tostring(pos))
 	local e = pos and shown[pos]
 	if not e or not e.r then return end
 	if e.r.folder then
@@ -548,9 +552,12 @@ end
 
 wheel:SetScript("OnShow", function(self)
 	-- Keeps the stick from also turning the camera while you choose.
+	GW.Step("capture stick")
 	if self.EnableGamePadStick then pcall(self.EnableGamePadStick, self, true) end
+	GW.Step("wheel shown")
 end)
 wheel:SetScript("OnHide", function(self)
+	GW.Step("release stick")
 	if self.EnableGamePadStick then pcall(self.EnableGamePadStick, self, false) end
 	wipe(stickLive)
 end)
@@ -760,6 +767,7 @@ local function RestoreSlot()
 end
 
 function GW.SyncSlot()
+	GW.Step("update bar slot")
 	if not CDB or InCombatLockdown() then return end
 	if GetCursorInfo() then C_Timer.After(0.5, GW.SyncSlot); return end
 	local b = CDB.button
@@ -896,6 +904,7 @@ local function Catch(self, key)
 end
 
 function GW.StartPick()
+	GW.Step("pick wheel button")
 	if InCombatLockdown() then Print("Can't change buttons in combat."); return end
 	GW.Close()
 	picking = "openKey"
@@ -1138,6 +1147,13 @@ ev:RegisterEvent("PLAYER_REGEN_DISABLED")
 ev:RegisterEvent("PLAYER_REGEN_ENABLED")
 ev:RegisterEvent("BAG_UPDATE_DELAYED")
 ev:RegisterEvent("CVAR_UPDATE")
+ev:RegisterEvent("ADDON_ACTION_BLOCKED")
+ev:RegisterEvent("ADDON_ACTION_FORBIDDEN")
+
+-- Blocked actions (the "An action was blocked" popup), for bug reports.
+local blockedLog = {}
+local lastStep = "none"
+function GW.Step(what) lastStep = what end
 
 local refreshQueued = false
 local function QueueRefresh()
@@ -1149,8 +1165,17 @@ local function QueueRefresh()
 	end)
 end
 
-ev:SetScript("OnEvent", function(_, event, arg1)
-	if event == "ADDON_LOADED" then
+ev:SetScript("OnEvent", function(_, event, arg1, arg2)
+	if event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
+		if arg1 ~= ADDON then return end
+		local line = string.format("%s: %s (last step: %s, wheel open: %s, combat: %s)",
+			event == "ADDON_ACTION_FORBIDDEN" and "Forbidden" or "Blocked", tostring(arg2),
+			lastStep, tostring(GamepadWheelFrame:IsShown()), tostring(InCombatLockdown()))
+		table.insert(blockedLog, 1, line)
+		blockedLog[9] = nil
+		Print("|cffff6060" .. line .. "|r  Please send this to the author (also in /gwheel debug).")
+		return
+	elseif event == "ADDON_LOADED" then
 		if arg1 ~= ADDON then return end
 		GamepadWheelDB = GamepadWheelDB or {}
 		GamepadWheelCharDB = GamepadWheelCharDB or {}
@@ -1251,6 +1276,7 @@ local function ShowDebug()
 		end)
 	end
 	Add(function() return "Triggers held now: " .. tostring(HeldLayer()) end)
+	Add(function() return "Blocked actions: " .. (#blockedLog > 0 and table.concat(blockedLog, " || ") or "none") end)
 
 	if not debugFrame then
 		local f = CreateFrame("Frame", "GamepadWheelDebug", UIParent, "BackdropTemplate")
