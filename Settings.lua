@@ -1,6 +1,7 @@
 -- Gamepad Wheel settings page (Options > AddOns > Gamepad Wheel).
--- Setup is done with the mouse: drag spells, items, toys, macros and mounts
--- onto slices, or use "Set..." for smart slices, emotes and folders.
+-- Setup is done with the mouse. Everything can be added from inside this
+-- page with the picker, so no other window needs to be open; dragging from
+-- your spellbook or bags works too.
 
 local GW = GamepadWheel
 local MAX = GW.MAX
@@ -11,6 +12,16 @@ end
 
 local function EditBoxOf(dialog)
 	return (dialog.GetEditBox and dialog:GetEditBox()) or dialog.editBox or dialog.EditBox
+end
+
+-- Row i on the current editing page -> slot number.
+local function Abs(i)
+	return ((GW.editPage or 1) - 1) * MAX + i
+end
+
+local function EditFolder(index)
+	GW.editFolder, GW.editPage = index, 1
+	GW.RefreshPanel()
 end
 
 ---------------------------------------------------------------------------
@@ -87,7 +98,198 @@ local function ShowTextPopup(key, slot, text)
 end
 
 ---------------------------------------------------------------------------
--- "Set..." chooser: smart slices, emote / command, folder.
+-- Picker: lists of your spells, profession spells, bag items, toys, mounts,
+-- macros and emotes, read from the game. Click one to add it.
+---------------------------------------------------------------------------
+local PICK_ROWS = 10
+local picker = CreateFrame("Frame", "GamepadWheelPicker", UIParent, "BackdropTemplate")
+picker:SetSize(380, 470)
+picker:SetFrameStrata("FULLSCREEN_DIALOG")
+picker:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+picker:SetBackdropColor(0.03, 0.05, 0.08, 0.96)
+picker:SetBackdropBorderColor(0.3, 0.7, 1, 1)
+picker:EnableMouse(true)
+picker:EnableMouseWheel(true)
+picker:Hide()
+
+picker.title = picker:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+picker.title:SetPoint("TOPLEFT", 12, -10)
+picker.title:SetPoint("RIGHT", -40, 0)
+picker.title:SetJustifyH("LEFT")
+
+local pickClose = CreateFrame("Button", nil, picker, "UIPanelCloseButton")
+pickClose:SetPoint("TOPRIGHT", 2, 2)
+pickClose:SetScript("OnClick", function() picker:Hide() end)
+
+picker.status = picker:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+picker.status:SetPoint("BOTTOMLEFT", 12, 12)
+picker.status:SetPoint("RIGHT", -12, 0)
+picker.status:SetJustifyH("LEFT")
+
+local tabs = {}
+local pickState = { kind = "spells", list = {}, filtered = {}, offset = 0, slot = nil }
+
+local search = CreateFrame("EditBox", nil, picker, "InputBoxTemplate")
+search:SetSize(240, 20)
+search:SetPoint("TOPLEFT", 18, -88)
+search:SetAutoFocus(false)
+local searchLabel = picker:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+searchLabel:SetPoint("LEFT", search, "RIGHT", 8, 0)
+searchLabel:SetText("search")
+
+local pickRows = {}
+local function ApplyFilter()
+	local q = (search:GetText() or ""):lower()
+	wipe(pickState.filtered)
+	for _, e in ipairs(pickState.list) do
+		if q == "" or (e.name or ""):lower():find(q, 1, true) or (e.sub and tostring(e.sub):lower():find(q, 1, true)) then
+			pickState.filtered[#pickState.filtered + 1] = e
+		end
+	end
+	pickState.offset = 0
+end
+
+local function RefreshPicker()
+	local f = pickState.filtered
+	local maxOff = math.max(0, #f - PICK_ROWS)
+	if pickState.offset > maxOff then pickState.offset = maxOff end
+	for r = 1, PICK_ROWS do
+		local row = pickRows[r]
+		local e = f[pickState.offset + r]
+		if e then
+			row.entry = e
+			row.icon:SetTexture(e.icon or GW.TEXT_ICON)
+			row.name:SetText(e.name or "?")
+			row.sub:SetText(e.sub or "")
+			row:Show()
+		else
+			row.entry = nil
+			row:Hide()
+		end
+	end
+	for _, t in ipairs(tabs) do
+		if t.kind == pickState.kind then t:LockHighlight() else t:UnlockHighlight() end
+	end
+	if #f == 0 then
+		picker.status:SetText(#pickState.list == 0 and "Nothing found for this list." or "No matches.")
+	elseif not picker.status.keep then
+		picker.status:SetText(string.format("%d-%d of %d   (scroll for more)", pickState.offset + 1,
+			math.min(#f, pickState.offset + PICK_ROWS), #f))
+	end
+	picker.status.keep = nil
+end
+
+local function LoadKind(kind)
+	pickState.kind = kind
+	pickState.list = GW.Source(kind)
+	ApplyFilter()
+	RefreshPicker()
+end
+
+search:SetScript("OnTextChanged", function() ApplyFilter(); RefreshPicker() end)
+search:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+picker:SetScript("OnMouseWheel", function(_, delta)
+	pickState.offset = math.max(0, pickState.offset - delta * 3)
+	RefreshPicker()
+end)
+
+for i, t in ipairs(GW.SOURCE_ORDER) do
+	local b = CreateFrame("Button", nil, picker, "UIPanelButtonTemplate")
+	b:SetSize(86, 22)
+	local col, row = (i - 1) % 4, math.floor((i - 1) / 4)
+	b:SetPoint("TOPLEFT", 12 + col * 89, -32 - row * 24)
+	b:SetText(t[2])
+	b.kind = t[1]
+	b:SetScript("OnClick", function() search:SetText(""); LoadKind(t[1]) end)
+	tabs[#tabs + 1] = b
+end
+
+local function CopySlice(s)
+	local c = {}
+	for k, v in pairs(s) do c[k] = v end
+	return c
+end
+
+for r = 1, PICK_ROWS do
+	local row = CreateFrame("Button", nil, picker)
+	row:SetSize(352, 32)
+	row:SetPoint("TOPLEFT", 14, -116 - (r - 1) * 33)
+	local hl = row:CreateTexture(nil, "HIGHLIGHT")
+	hl:SetAllPoints()
+	hl:SetColorTexture(0.3, 0.7, 1, 0.2)
+	row.icon = row:CreateTexture(nil, "ARTWORK")
+	row.icon:SetSize(28, 28)
+	row.icon:SetPoint("LEFT", 2, 0)
+	row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	row.name = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+	row.name:SetPoint("LEFT", row.icon, "RIGHT", 8, 0)
+	row.name:SetWidth(210)
+	row.name:SetJustifyH("LEFT")
+	row.name:SetWordWrap(false)
+	row.sub = row:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+	row.sub:SetPoint("RIGHT", -6, 0)
+	row.sub:SetWidth(90)
+	row.sub:SetJustifyH("RIGHT")
+	row.sub:SetWordWrap(false)
+	row:SetScript("OnClick", function(self)
+		local e = self.entry
+		if not e then return end
+		local slot = pickState.slot
+		local list = GW.EditList()
+		local intoFolder = slot and list[slot] and list[slot].kind == "folder"
+		if not GW.AddSlice(slot, CopySlice(e.slice)) then return end
+		if intoFolder then
+			-- Adding into a folder from the main wheel: keep going.
+			picker.status.keep = true
+			picker.status:SetText("|cff33ff33Added " .. (e.name or "") .. " to " .. (list[slot].name or "the folder") .. ".|r")
+			RefreshPicker()
+		elseif slot then
+			picker:Hide()  -- filled the slot you picked
+		else
+			picker.status.keep = true
+			picker.status:SetText("|cff33ff33Added " .. (e.name or "") .. ".|r")
+			RefreshPicker()
+		end
+	end)
+	row:Hide()
+	pickRows[r] = row
+end
+
+-- slot: a slot to fill (or a folder on the main wheel to add into), or nil
+-- to add to the first free slot of what you're editing.
+local function OpenPicker(slot, kind)
+	if InCombatLockdown() then Print("Can't change the wheel in combat."); return end
+	pickState.slot = slot
+	local list = GW.EditList()
+	local cur = slot and list[slot]
+	local where
+	if cur and cur.kind == "folder" then
+		where = "Add to " .. (cur.name or "folder")
+	elseif slot then
+		where = "Choose for slot " .. slot
+	else
+		local f = GW.editFolder and GW.CDB.slices[GW.editFolder]
+		where = "Add to " .. (f and (f.name or "folder") or "main wheel")
+	end
+	picker.title:SetText(where)
+	picker:ClearAllPoints()
+	if SettingsPanel and SettingsPanel:IsShown() then
+		picker:SetPoint("TOPLEFT", SettingsPanel, "TOPRIGHT", 4, -40)
+		if picker:GetRight() and UIParent:GetRight() and picker:GetRight() > UIParent:GetRight() then
+			picker:ClearAllPoints()
+			picker:SetPoint("CENTER")
+		end
+	else
+		picker:SetPoint("CENTER")
+	end
+	picker:Show()
+	search:SetText("")
+	LoadKind(kind or pickState.kind or "spells")
+end
+GW.OpenPicker = OpenPicker
+
+---------------------------------------------------------------------------
+-- "Set..." chooser
 ---------------------------------------------------------------------------
 local chooser = CreateFrame("Frame", "GamepadWheelChooser", UIParent, "BackdropTemplate")
 chooser:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -103,10 +305,15 @@ local function ChooserOptions(slot)
 	local cur = list[slot]
 	local opts = {}
 	if cur and cur.kind == "folder" then
+		opts[#opts + 1] = { "Edit folder", function() EditFolder(slot) end }
+		opts[#opts + 1] = { "Add to folder...", function() OpenPicker(slot) end }
+		for _, kind in ipairs({ "toys", "professions", "mounts", "emotes" }) do
+			opts[#opts + 1] = { "Fill with " .. GW.FILL_LABEL[kind], function() GW.FillFolder(slot, kind) end }
+		end
 		opts[#opts + 1] = { "Rename folder...", function() ShowTextPopup("GAMEPADWHEEL_FOLDER", slot, cur.name) end }
-		opts[#opts + 1] = { "Open folder", function() GW.editFolder = slot; GW.RefreshPanel() end }
 		return opts
 	end
+	opts[#opts + 1] = { "Choose from a list...", function() OpenPicker(slot) end }
 	for _, key in ipairs(GW.SMART_ORDER) do
 		opts[#opts + 1] = { GW.SMART[key].label .. " (smart)", function() GW.SetSlice(slot, { kind = "smart", smart = key }) end }
 	end
@@ -127,7 +334,7 @@ local function ShowChooser(slot, anchor)
 		local b = chooser.buttons[i]
 		if not b then
 			b = CreateFrame("Button", nil, chooser, "UIPanelButtonTemplate")
-			b:SetSize(180, 22)
+			b:SetSize(190, 22)
 			b:SetPoint("TOPLEFT", 8, -8 - (i - 1) * 24)
 			chooser.buttons[i] = b
 		end
@@ -139,7 +346,7 @@ local function ShowChooser(slot, anchor)
 		b:Show()
 	end
 	for i = #opts + 1, #chooser.buttons do chooser.buttons[i]:Hide() end
-	chooser:SetSize(196, 16 + #opts * 24)
+	chooser:SetSize(206, 16 + #opts * 24)
 	chooser:ClearAllPoints()
 	chooser:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
 	chooser:Show()
@@ -158,7 +365,7 @@ local function BuildSettings()
 	local panel = CreateFrame("Frame")
 	panel:Hide()
 	panel.name = "Gamepad Wheel"
-	panel:SetScript("OnHide", function() chooser:Hide() end)
+	panel:SetScript("OnHide", function() chooser:Hide(); picker:Hide() end)
 
 	local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
 	title:SetPoint("TOPLEFT", 16, -16)
@@ -168,8 +375,8 @@ local function BuildSettings()
 	sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
 	sub:SetText("One button opens the wheel; the stick picks a slice, A uses it, B goes back. Out of combat only.")
 
-	-- Wheel button
-	local y = -64
+	-- Wheel button and stick
+	local y = -60
 	do
 		local l = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
 		l:SetPoint("TOPLEFT", 20, y - 6)
@@ -186,7 +393,7 @@ local function BuildSettings()
 		refreshers[#refreshers + 1] = function()
 			b:SetText(GW.IsPicking() and "|cffffd100Press a button...|r" or GW.ButtonText())
 		end
-		y = y - 30
+		y = y - 28
 
 		local sl = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
 		sl:SetPoint("TOPLEFT", 20, y - 6)
@@ -201,34 +408,71 @@ local function BuildSettings()
 		refreshers[#refreshers + 1] = function()
 			sb:SetText((DB.stick == "Left" and "Left" or "Right") .. " stick (click to switch)")
 		end
-		y = y - 40
+		y = y - 36
 	end
 
-	-- Slices
+	-- Header: main wheel or folder (with pages, Back and Add)
 	local header = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-	header:SetPoint("TOPLEFT", 16, y)
+	header:SetPoint("TOPLEFT", 16, y - 4)
+	header:SetWidth(250)
+	header:SetJustifyH("LEFT")
+	header:SetWordWrap(false)
+
 	local back = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-	back:SetSize(150, 22)
-	back:SetPoint("LEFT", header, "RIGHT", 12, 0)
-	back:SetText("< Back to main wheel")
-	back:SetScript("OnClick", function() GW.editFolder = nil; chooser:Hide(); GW.RefreshPanel() end)
+	back:SetSize(70, 22)
+	back:SetPoint("TOPLEFT", 270, y)
+	back:SetText("< Back")
+	back:SetScript("OnClick", function() chooser:Hide(); picker:Hide(); EditFolder(nil) end)
+
+	local prev = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+	prev:SetSize(30, 22)
+	prev:SetPoint("LEFT", back, "RIGHT", 6, 0)
+	prev:SetText("<")
+	prev:SetScript("OnClick", function() GW.editPage = math.max(1, (GW.editPage or 1) - 1); GW.RefreshPanel() end)
+	local pageText = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	pageText:SetPoint("LEFT", prev, "RIGHT", 4, 0)
+	pageText:SetWidth(70)
+	local nextB = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+	nextB:SetSize(30, 22)
+	nextB:SetPoint("LEFT", pageText, "RIGHT", 4, 0)
+	nextB:SetText(">")
+	nextB:SetScript("OnClick", function() GW.editPage = math.min(GW.EditPages(), (GW.editPage or 1) + 1); GW.RefreshPanel() end)
+
+	local add = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+	add:SetSize(80, 22)
+	add:SetPoint("LEFT", nextB, "RIGHT", 8, 0)
+	add:SetText("Add...")
+	add:SetScript("OnClick", function() OpenPicker(nil) end)
+
 	refreshers[#refreshers + 1] = function()
 		local f = GW.editFolder and GW.CDB.slices[GW.editFolder]
-		header:SetText(f and ("Folder: " .. (f.name or "Folder")) or "Main wheel (slice 1 is at the top, then clockwise)")
-		back:SetShown(f and true or false)
+		local pages = GW.EditPages()
+		if (GW.editPage or 1) > pages then GW.editPage = pages end
+		header:SetText(f and ("Folder: " .. (f.name or "Folder")) or "Main wheel (1 is at the top, then clockwise)")
+		local inFolder = f and true or false
+		back:SetShown(inFolder)
+		prev:SetShown(inFolder)
+		nextB:SetShown(inFolder)
+		pageText:SetShown(inFolder)
+		add:SetShown(inFolder)
+		pageText:SetText("Page " .. (GW.editPage or 1) .. "/" .. pages)
+		prev:SetEnabled((GW.editPage or 1) > 1)
+		nextB:SetEnabled((GW.editPage or 1) < pages)
 	end
-	y = y - 26
+	y = y - 28
 
+	-- Slot rows (8 per page)
 	local ROW = 32
 	for i = 1, MAX do
 		local ry = y - (i - 1) * ROW
 		local num = panel:CreateFontString(nil, "ARTWORK", "GameFontDisable")
-		num:SetPoint("TOPLEFT", 18, ry - 8)
-		num:SetText(i .. ".")
+		num:SetPoint("TOPLEFT", 10, ry - 8)
+		num:SetWidth(26)
+		num:SetJustifyH("RIGHT")
 
 		local drop = CreateFrame("Button", nil, panel)
 		drop:SetSize(28, 28)
-		drop:SetPoint("TOPLEFT", 38, ry)
+		drop:SetPoint("TOPLEFT", 40, ry)
 		drop:RegisterForClicks("LeftButtonUp")
 		local bg = drop:CreateTexture(nil, "BACKGROUND")
 		bg:SetPoint("TOPLEFT", -1, 1)
@@ -240,20 +484,27 @@ local function BuildSettings()
 		local plus = drop:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
 		plus:SetPoint("CENTER")
 		plus:SetText("+")
-		drop:SetScript("OnReceiveDrag", function() GW.DropOn(i) end)
-		drop:SetScript("OnClick", function() if GetCursorInfo() then GW.DropOn(i) end end)
+		drop:SetScript("OnReceiveDrag", function() GW.DropOn(Abs(i)) end)
+		drop:SetScript("OnClick", function()
+			if GetCursorInfo() then
+				GW.DropOn(Abs(i))
+			else
+				local s = GW.EditList()[Abs(i)]
+				if s and s.kind == "folder" then EditFolder(Abs(i)) else OpenPicker(Abs(i)) end
+			end
+		end)
 		drop:SetScript("OnEnter", function(self)
 			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-			GameTooltip:SetText("Slice " .. i)
-			GameTooltip:AddLine("Drag a spell, item, toy, macro or mount here.", 1, 1, 1, true)
-			GameTooltip:AddLine("Dropping on a folder adds it inside the folder.", 0.8, 0.8, 0.8, true)
+			GameTooltip:SetText("Slot " .. Abs(i))
+			GameTooltip:AddLine("Click to choose from a list (or open a folder).", 1, 1, 1, true)
+			GameTooltip:AddLine("You can also drag a spell, item, toy, macro or mount here.", 0.8, 0.8, 0.8, true)
 			GameTooltip:Show()
 		end)
 		drop:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
 		local label = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-		label:SetPoint("TOPLEFT", 74, ry - 8)
-		label:SetWidth(230)
+		label:SetPoint("TOPLEFT", 76, ry - 8)
+		label:SetWidth(228)
 		label:SetJustifyH("LEFT")
 		label:SetWordWrap(false)
 
@@ -261,55 +512,50 @@ local function BuildSettings()
 		set:SetSize(60, 22)
 		set:SetPoint("TOPLEFT", 310, ry - 3)
 		set:SetText("Set...")
-		set:SetScript("OnClick", function(self) ShowChooser(i, self) end)
+		set:SetScript("OnClick", function(self) ShowChooser(Abs(i), self) end)
 
 		local up = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
 		up:SetSize(44, 22)
 		up:SetPoint("LEFT", set, "RIGHT", 4, 0)
 		up:SetText("Up")
-		up:SetScript("OnClick", function() GW.Move(i, -1) end)
+		up:SetScript("OnClick", function() GW.Move(Abs(i), -1) end)
 
 		local down = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
 		down:SetSize(52, 22)
 		down:SetPoint("LEFT", up, "RIGHT", 2, 0)
 		down:SetText("Down")
-		down:SetScript("OnClick", function() GW.Move(i, 1) end)
-
-		local open = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-		open:SetSize(56, 22)
-		open:SetPoint("LEFT", down, "RIGHT", 4, 0)
-		open:SetText("Open")
-		open:SetScript("OnClick", function() GW.editFolder = i; chooser:Hide(); GW.RefreshPanel() end)
+		down:SetScript("OnClick", function() GW.Move(Abs(i), 1) end)
 
 		local clear = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
 		clear:SetSize(56, 22)
-		clear:SetPoint("TOPLEFT", set, "TOPLEFT", 226, 0)
+		clear:SetPoint("LEFT", down, "RIGHT", 4, 0)
 		clear:SetText("Clear")
-		clear:SetScript("OnClick", function() GW.Clear(i) end)
+		clear:SetScript("OnClick", function() GW.Clear(Abs(i)) end)
 
 		refreshers[#refreshers + 1] = function()
-			local s = GW.EditList()[i]
+			local a = Abs(i)
+			num:SetText(a .. ".")
+			local s = GW.EditList()[a]
 			label:SetText(GW.Describe(s))
 			local tex = GW.IconFor(s)
 			icon:SetTexture(tex)
 			icon:SetShown(tex and true or false)
 			plus:SetShown(not tex)
-			up:SetEnabled(i > 1)
-			down:SetEnabled(i < MAX)
-			open:SetShown(s and s.kind == "folder" or false)
+			up:SetEnabled(a > 1)
+			down:SetEnabled(a < GW.EditLimit())
 			clear:SetEnabled(s and true or false)
 		end
 	end
-	y = y - MAX * ROW - 6
+	y = y - MAX * ROW - 4
 
 	local help = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
 	help:SetPoint("TOPLEFT", 16, y)
 	help:SetWidth(600)
 	help:SetJustifyH("LEFT")
-	help:SetText("Drag from your spellbook, bags, toy box, mount collection or macro window onto a slot. "
-		.. "\"Set...\" adds a smart slice (picks from your bags each time), an emote or chat command, or a folder. "
-		.. "Empty slots are skipped on the wheel.")
-	y = y - 40
+	help:SetText("Click a slot's icon to pick from your spells, profession spells, bag items, toys, mounts, macros "
+		.. "or emotes. Click a folder's icon to edit it; folders hold up to 40 (pages of 8, flipped with the bumpers). "
+		.. "Set... has smart slices, emotes and folders. Empty slots are skipped on the wheel.")
+	y = y - 44
 
 	local resetLayout = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
 	resetLayout:SetSize(170, 24)

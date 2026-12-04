@@ -25,6 +25,7 @@ local GW = {}
 _G.GamepadWheel = GW
 
 local MAX = 8              -- slices per wheel (a stick is accurate to about 8 directions)
+local FOLDER_MAX = 40      -- slices in a folder (5 pages of 8)
 local RADIUS = 118         -- slice distance from the wheel's center
 local DEAD = 0.5           -- stick dead zone
 local ICON = "Interface\\Icons\\"
@@ -175,9 +176,9 @@ local PRESET = {
 	[2] = { kind = "smart", smart = "drink" },
 	[3] = { kind = "smart", smart = "mount" },
 	[4] = { kind = "smart", smart = "hearth" },
-	[5] = { kind = "folder", name = "Toys", slices = {} },
+	[5] = { kind = "folder", name = "Toys", slices = {}, autofill = "toys" },
 	[6] = { kind = "folder", name = "Buffs", slices = {} },
-	[7] = { kind = "folder", name = "Professions", slices = {} },
+	[7] = { kind = "folder", name = "Professions", slices = {}, autofill = "professions" },
 	[8] = { kind = "folder", name = "Emotes", slices = {
 		Cmd("/wave", "Wave"), Cmd("/bow", "Bow"), Cmd("/cheer", "Cheer"), Cmd("/thank", "Thank"),
 		Cmd("/dance", "Dance"), Cmd("/laugh", "Laugh"), Cmd("/salute", "Salute"), Cmd("/sit", "Sit"),
@@ -191,7 +192,7 @@ local Resolve
 
 local function FolderIcon(s)
 	if s.icon then return s.icon end
-	for i = 1, MAX do
+	for i = 1, FOLDER_MAX do
 		local c = s.slices and s.slices[i]
 		if c and c.kind ~= "command" then
 			local r = Resolve(c)
@@ -203,7 +204,7 @@ end
 
 local function CountSlices(list)
 	local n = 0
-	for i = 1, MAX do if list and list[i] then n = n + 1 end end
+	for i = 1, FOLDER_MAX do if list and list[i] then n = n + 1 end end
 	return n
 end
 
@@ -310,6 +311,7 @@ wHint:SetPoint("TOP", wheel, "BOTTOM", 0, -6)
 
 local navOwner = CreateFrame("Frame")
 local page          -- nil = main wheel, or the index of the folder that's open
+local folderPage, pageCount = 1, 1   -- pages of 8 inside a folder
 local shown = {}    -- [position] = { index = i, slice = s, r = resolved }
 local selected = 1
 local lastRootPos   -- where you were on the main wheel before opening a folder
@@ -400,9 +402,15 @@ end
 function GW.Layout()
 	if InCombatLockdown() or not CDB then return end
 	local list = CurrentList()
+	local all = {}
+	for i = 1, (page and FOLDER_MAX or MAX) do
+		if list[i] then all[#all + 1] = { index = i, slice = list[i] } end
+	end
+	pageCount = math.max(1, math.ceil(#all / MAX))
+	if folderPage > pageCount then folderPage = pageCount end
 	wipe(shown)
-	for i = 1, MAX do
-		if list[i] then shown[#shown + 1] = { index = i, slice = list[i] } end
+	for k = (folderPage - 1) * MAX + 1, math.min(#all, folderPage * MAX) do
+		shown[#shown + 1] = all[k]
 	end
 	local n = #shown
 	local phase = Phase()
@@ -433,9 +441,13 @@ function GW.Layout()
 			b:Hide()
 		end
 	end
-	wTitle:SetText(page and (CDB.slices[page] and CDB.slices[page].name or "Folder") or "Gamepad Wheel")
+	local title = page and (CDB.slices[page] and CDB.slices[page].name or "Folder") or "Gamepad Wheel"
+	if pageCount > 1 then title = title .. "  " .. folderPage .. "/" .. pageCount end
+	wTitle:SetText(title)
 	wHint:SetText(GetBindingText("PAD1") .. ": use    " .. GetBindingText("PAD2") .. ": "
-		.. (page and "back" or "close") .. "    " .. (DB.stick == "Left" and "Left" or "Right") .. " stick: choose")
+		.. (page and "back" or "close") .. "    " .. (DB.stick == "Left" and "Left" or "Right") .. " stick: choose"
+		.. (pageCount > 1 and ("    " .. GetBindingText("PADLSHOULDER") .. "/" .. GetBindingText("PADRSHOULDER") .. ": page") or ""))
+	GW.BindPages()
 	if n == 0 then
 		for _, b in ipairs(sliceButtons) do b.ring:Hide() end
 		SetOverrideBindingClick(navOwner, true, "PAD1", "GamepadWheelNav", "Back")
@@ -452,6 +464,8 @@ local nav = CreateFrame("Button", "GamepadWheelNav", UIParent)
 nav:RegisterForClicks("AnyDown")
 nav:SetScript("OnClick", function(_, button)
 	if button == "Back" then GW.Back(); return end
+	if button == "PrevPage" then GW.FlipPage(-1); return end
+	if button == "NextPage" then GW.FlipPage(1); return end
 	local pos = DIR[button] and Nearest(DIR[button])
 	if pos then GW.Select(pos) end
 end)
@@ -466,11 +480,37 @@ local function BindNav()
 	SetOverrideBindingClick(navOwner, true, "ESCAPE", "GamepadWheelNav", "Back")
 end
 
+-- Bumpers flip pages in a folder with more than 8 slices (unless a bumper
+-- is the wheel button itself).
+function GW.BindPages()
+	if InCombatLockdown() or not wheel:IsShown() then return end
+	local own = CDB.button and not CDB.button.slot and CDB.button.key
+	for key, dir in pairs({ PADLSHOULDER = "PrevPage", PADRSHOULDER = "NextPage" }) do
+		if own ~= key then
+			if pageCount > 1 then
+				SetOverrideBindingClick(navOwner, true, key, "GamepadWheelNav", dir)
+			else
+				SetOverrideBinding(navOwner, true, key, nil)
+			end
+		end
+	end
+end
+
+function GW.FlipPage(dir)
+	if InCombatLockdown() or pageCount <= 1 then return end
+	folderPage = ((folderPage - 1 + dir) % pageCount) + 1
+	selected = 1
+	GW.Layout()
+end
+
+wheel:EnableMouseWheel(true)
+wheel:SetScript("OnMouseWheel", function(_, delta) GW.FlipPage(delta > 0 and -1 or 1) end)
+
 function GW.Open()
 	GW.Step("open wheel")
 	if not CDB then return end
 	if InCombatLockdown() then Print("The wheel works out of combat only."); return end
-	page, selected = nil, lastRootPos or 1
+	page, selected, folderPage = nil, lastRootPos or 1, 1
 	wheel:Show()
 	BindNav()
 	GW.Layout()
@@ -491,14 +531,14 @@ function GW.OpenFolder(index)
 	GW.Step("open folder")
 	if InCombatLockdown() then return end
 	lastRootPos = selected
-	page, selected = index, 1
+	page, selected, folderPage = index, 1, 1
 	GW.Layout()
 end
 
 function GW.Back()
 	if InCombatLockdown() then return end
 	if page then
-		page, selected = nil, lastRootPos or 1
+		page, selected, folderPage = nil, lastRootPos or 1, 1
 		GW.Layout()
 	else
 		GW.Close()
@@ -952,16 +992,269 @@ end
 function GW.ResetLayout()
 	if InCombatLockdown() then Print("Can't change the wheel in combat."); return end
 	CDB.slices = DeepCopy(PRESET)
-	GW.editFolder = nil
+	GW.editFolder, GW.editPage = nil, 1
 	if wheel:IsShown() then GW.Close() end
 	RefreshPanel()
 	Print("The wheel is back to the default slices.")
 end
 
 ---------------------------------------------------------------------------
--- Editing slices (used by the settings page)
+-- Sources: lists of things you can put on the wheel, read straight from the
+-- game (so setup never needs another window open). Used by the picker and
+-- by smart folders.
+---------------------------------------------------------------------------
+-- Spell IDs whose names mark a profession spell (every rank shares the name).
+local PROFESSION_IDS = {
+	2550, 818, 3273, 2383, 2580, 13262, 2656, 2259, 2018, 7411, 4036, 2108,
+	3908, 8613, 7620, 31252, 51005, 25229, 45357, 2575, 2366, 1804,
+}
+local profNames
+local function IsProfessionName(name)
+	if not profNames then
+		profNames = {}
+		for _, id in ipairs(PROFESSION_IDS) do
+			local n = SpellName(id)
+			if n then profNames[n] = true end
+		end
+	end
+	return name and profNames[name] or false
+end
+
+local EMOTES = {
+	"wave", "bow", "cheer", "thank", "dance", "laugh", "salute", "sit", "hello", "bye",
+	"clap", "flex", "kiss", "point", "roar", "rude", "shy", "sleep", "cry", "chicken",
+	"train", "kneel", "beg", "agree", "no", "yes", "angry", "bored", "flirt", "joke",
+	"silly", "applaud",
+}
+
+-- Every spell in your spellbook (highest rank of each), as { name, icon, sub, slice }.
+local function SpellbookSpells()
+	local out, byName = {}, {}
+	local function Add(id, tab)
+		local name = id and SpellName(id)
+		if not name then return end
+		if IsPassiveSpell and IsPassiveSpell(id) then return end
+		local e = byName[name]
+		if e then
+			e.slice.id = id  -- later entries are higher ranks
+			return
+		end
+		e = { name = name, icon = SpellIcon(id), sub = tab, slice = { kind = "spell", id = id } }
+		byName[name] = e
+		out[#out + 1] = e
+	end
+	pcall(function()
+		if C_SpellBook and C_SpellBook.GetNumSpellBookSkillLines then
+			local bank = (Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player) or 0
+			local SPELL = (Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.Spell) or 1
+			for l = 1, C_SpellBook.GetNumSpellBookSkillLines() do
+				local line = C_SpellBook.GetSpellBookSkillLineInfo(l)
+				if line and not line.shouldHide then
+					for i = line.itemIndexOffset + 1, line.itemIndexOffset + line.numSpellBookItems do
+						local info = C_SpellBook.GetSpellBookItemInfo(i, bank)
+						if info and info.itemType == SPELL and not info.isPassive then Add(info.spellID, line.name) end
+					end
+				end
+			end
+		elseif GetNumSpellTabs then
+			for t = 1, GetNumSpellTabs() do
+				local tabName, _, offset, num = GetSpellTabInfo(t)
+				for i = offset + 1, offset + num do
+					local kind, id = GetSpellBookItemInfo(i, BOOKTYPE_SPELL or "spell")
+					if kind == "SPELL" then Add(id, tabName) end
+				end
+			end
+		end
+	end)
+	return out
+end
+
+local function ByName(a, b) return (a.name or "") < (b.name or "") end
+
+local SOURCES = {}
+
+SOURCES.spells = function()
+	local list = SpellbookSpells()
+	return list
+end
+
+SOURCES.professions = function()
+	local out = {}
+	for _, e in ipairs(SpellbookSpells()) do
+		local tab = e.sub and tostring(e.sub)
+		if IsProfessionName(e.name) or tab == (TRADE_SKILLS or "Professions") or tab == "Professions" then
+			out[#out + 1] = e
+		end
+	end
+	table.sort(out, ByName)
+	return out
+end
+
+SOURCES.items = function()
+	local out, seen = {}, {}
+	EachBagItem(function(id)
+		if seen[id] then return end
+		seen[id] = true
+		if GetItemSpellF(id) then
+			out[#out + 1] = { name = ItemName(id) or ("item " .. id), icon = ItemIcon(id),
+				sub = "x" .. ItemCount(id), slice = { kind = "item", id = id } }
+		end
+	end)
+	table.sort(out, ByName)
+	return out
+end
+
+SOURCES.toys = function()
+	local out, seen = {}, {}
+	pcall(function()
+		if C_ToyBox and C_ToyBox.GetNumFilteredToys and C_ToyBox.GetToyFromIndex then
+			for i = 1, C_ToyBox.GetNumFilteredToys() do
+				local id = C_ToyBox.GetToyFromIndex(i)
+				if id and id > 0 and IsToy(id) and not seen[id] then
+					seen[id] = true
+					out[#out + 1] = { name = ItemName(id) or ("toy " .. id), icon = ItemIcon(id),
+						sub = "toy box", slice = { kind = "toy", id = id } }
+				end
+			end
+		end
+	end)
+	-- Usable miscellaneous items in your bags (sleeping bags, noisemakers...).
+	EachBagItem(function(id)
+		if seen[id] or id == HEARTHSTONE then return end
+		seen[id] = true
+		local _, _, _, _, _, classID, subclassID = GetInstant(id)
+		if classID == 15 and subclassID ~= 5 and subclassID ~= 2 and GetItemSpellF(id) then
+			out[#out + 1] = { name = ItemName(id) or ("item " .. id), icon = ItemIcon(id),
+				sub = "in bags", slice = { kind = "item", id = id } }
+		end
+	end)
+	table.sort(out, ByName)
+	return out
+end
+
+SOURCES.mounts = function()
+	local out = {}
+	pcall(function()
+		if C_MountJournal and C_MountJournal.GetMountIDs then
+			for _, mid in ipairs(C_MountJournal.GetMountIDs()) do
+				local name, spellID, icon, _, _, _, isFav, _, _, hide, collected = C_MountJournal.GetMountInfoByID(mid)
+				if collected and not hide and spellID then
+					out[#out + 1] = { name = name, icon = icon, sub = isFav and "favorite" or nil,
+						fav = isFav, slice = { kind = "spell", id = spellID } }
+				end
+			end
+		end
+	end)
+	EachBagItem(function(id)
+		local _, _, _, _, _, classID, subclassID = GetInstant(id)
+		if classID == 15 and subclassID == 5 then
+			out[#out + 1] = { name = ItemName(id) or ("item " .. id), icon = ItemIcon(id),
+				sub = "in bags", slice = { kind = "item", id = id } }
+		end
+	end)
+	table.sort(out, function(a, b)
+		if (a.fav and true or false) ~= (b.fav and true or false) then return a.fav and true or false end
+		return ByName(a, b)
+	end)
+	return out
+end
+
+SOURCES.macros = function()
+	local out = {}
+	local global, char = GetNumMacros()
+	local function Add(i)
+		local name, icon = GetMacroInfo(i)
+		if name and name ~= MACRO then
+			out[#out + 1] = { name = name, icon = icon, sub = i > (MAX_ACCOUNT_MACROS or 120) and "character" or "account",
+				slice = { kind = "macro", name = name } }
+		end
+	end
+	for i = 1, global or 0 do Add(i) end
+	for i = 1, char or 0 do Add((MAX_ACCOUNT_MACROS or 120) + i) end
+	return out
+end
+
+SOURCES.emotes = function()
+	local out = {}
+	for _, e in ipairs(EMOTES) do
+		local label = e:sub(1, 1):upper() .. e:sub(2)
+		out[#out + 1] = { name = label, sub = "/" .. e, text = true,
+			slice = { kind = "command", text = "/" .. e, label = label } }
+	end
+	return out
+end
+
+GW.SOURCE_ORDER = {
+	{ "spells", "Spells" }, { "professions", "Professions" }, { "items", "Bag items" },
+	{ "toys", "Toys" }, { "mounts", "Mounts" }, { "macros", "Macros" }, { "emotes", "Emotes" },
+}
+GW.FILL_LABEL = { toys = "toys", professions = "profession spells", mounts = "mounts", emotes = "emotes" }
+
+function GW.Source(kind)
+	local f = SOURCES[kind]
+	return f and f() or {}
+end
+
+local function SliceKey(s)
+	return s and (s.kind .. ":" .. tostring(s.id or s.name or s.text or s.smart)) or ""
+end
+
+local function FreeSlot(list, limit)
+	for j = 1, limit do
+		if not list[j] then return j end
+	end
+end
+
+-- Put up to n things from a source into a folder's free slots (skipping
+-- what's already there). Returns how many were added.
+local function Fill(folder, kind, n)
+	folder.slices = folder.slices or {}
+	local have = {}
+	for j = 1, FOLDER_MAX do
+		local c = folder.slices[j]
+		if c then have[SliceKey(c)] = true end
+	end
+	local added = 0
+	for _, e in ipairs(GW.Source(kind)) do
+		if added >= n then break end
+		local key = SliceKey(e.slice)
+		if not have[key] then
+			local j = FreeSlot(folder.slices, FOLDER_MAX)
+			if not j then break end
+			folder.slices[j] = DeepCopy(e.slice)
+			have[key] = true
+			added = added + 1
+		end
+	end
+	return added
+end
+
+-- Smart folders (Toys, Professions...) fill themselves with up to 8 things
+-- the first time there's something to put in them. After that they're
+-- yours to change.
+function GW.AutoFill()
+	if not CDB or InCombatLockdown() then return end
+	for i = 1, MAX do
+		local f = CDB.slices[i]
+		if f and f.kind == "folder" and not f.filled then
+			-- Folders from the first test builds, before smart folders.
+			if f.autofill == nil and CountSlices(f.slices) == 0 then
+				if f.name == "Toys" then f.autofill = "toys" elseif f.name == "Professions" then f.autofill = "professions" end
+			end
+			if f.autofill then
+				if CountSlices(f.slices) > 0 or Fill(f, f.autofill, MAX) > 0 then f.filled = true end
+			end
+		end
+	end
+	RefreshPanel()
+end
+
+---------------------------------------------------------------------------
+-- Editing slices (used by the settings page). Slot numbers are absolute:
+-- 1-8 on the main wheel, 1-40 in a folder (page 2 starts at 9).
 ---------------------------------------------------------------------------
 GW.editFolder = nil  -- nil = editing the main wheel, or a folder's index
+GW.editPage = 1
 
 local function EditList()
 	if GW.editFolder then
@@ -975,6 +1268,20 @@ local function EditList()
 	return CDB.slices
 end
 GW.EditList = EditList
+
+function GW.EditLimit()
+	EditList()
+	return GW.editFolder and FOLDER_MAX or MAX
+end
+
+-- Pages shown while editing: every page with something on it, plus one
+-- more with room (up to 5).
+function GW.EditPages()
+	if not GW.editFolder then return 1 end
+	local list, highest = EditList(), 0
+	for j = 1, FOLDER_MAX do if list[j] then highest = j end end
+	return math.min(FOLDER_MAX / MAX, math.floor(highest / MAX) + 1)
+end
 
 local function AfterEdit()
 	if wheel:IsShown() then GW.Layout() end
@@ -1023,34 +1330,48 @@ local function CursorSlice()
 	return nil, "That can't go on the wheel. Try a spell, item, toy, macro or mount."
 end
 
--- Drop whatever's on the cursor onto slot i. Dropped on a folder (on the
--- main wheel), it goes into the folder's first free slot.
-function GW.DropOn(i)
-	if InCombatLockdown() then Print("Can't change the wheel in combat."); return end
-	local s, err = CursorSlice()
-	if not s then
-		if err then Print(err) end
-		ClearCursor()
-		return
+-- Put a slice somewhere:
+--   slot given, and it's a folder on the main wheel: into the folder
+--   slot given otherwise: into that slot
+--   no slot: the first free slot of what you're editing
+-- Returns true if it was placed.
+function GW.AddSlice(i, s)
+	if InCombatLockdown() then Print("Can't change the wheel in combat."); return false end
+	if not s then return false end
+	local list, limit = EditList(), GW.EditLimit()
+	local cur = i and list[i]
+	local function Has(l, n)
+		local key = SliceKey(s)
+		for j = 1, n do if l[j] and SliceKey(l[j]) == key then return true end end
 	end
-	ClearCursor()
-	local list = EditList()
-	local cur = list[i]
-	if cur and cur.kind == "folder" then
+	if cur and cur.kind == "folder" and s.kind ~= "folder" then
 		cur.slices = cur.slices or {}
-		for j = 1, MAX do
-			if not cur.slices[j] then
-				cur.slices[j] = s
-				Print("Added to " .. (cur.name or "the folder") .. ".")
-				AfterEdit()
-				return
-			end
-		end
-		Print((cur.name or "That folder") .. " is full (8 slices).")
-		return
+		if Has(cur.slices, FOLDER_MAX) then Print("Already in " .. (cur.name or "that folder") .. ".") return false end
+		local j = FreeSlot(cur.slices, FOLDER_MAX)
+		if not j then Print((cur.name or "That folder") .. " is full.") return false end
+		cur.slices[j] = s
+		Print("Added to " .. (cur.name or "the folder") .. ".")
+		AfterEdit()
+		return true
+	end
+	if not i then
+		if Has(list, limit) then Print("Already here.") return false end
+		i = FreeSlot(list, limit)
+		if not i then Print("No free slots left here.") return false end
 	end
 	list[i] = s
 	AfterEdit()
+	return true
+end
+
+function GW.DropOn(i)
+	local s, err = CursorSlice()
+	ClearCursor()
+	if not s then
+		if err then Print(err) end
+		return
+	end
+	GW.AddSlice(i, s)
 end
 
 function GW.SetSlice(i, s)
@@ -1074,14 +1395,26 @@ function GW.SetFolder(i, name)
 		list[i].name = name
 		AfterEdit()
 	else
-		GW.SetSlice(i, { kind = "folder", name = name, slices = {} })
+		GW.SetSlice(i, { kind = "folder", name = name, slices = {}, filled = true })
 	end
+end
+
+-- Fill a folder (slot i on the main wheel) from a source.
+function GW.FillFolder(i, kind)
+	if InCombatLockdown() then Print("Can't change the wheel in combat."); return end
+	local f = CDB.slices[i]
+	if not (f and f.kind == "folder") then return end
+	local n = Fill(f, kind, FOLDER_MAX)
+	f.filled = true
+	Print(n > 0 and ("Added " .. n .. " to " .. (f.name or "the folder") .. ".")
+		or ("Nothing new to add to " .. (f.name or "the folder") .. "."))
+	AfterEdit()
 end
 
 function GW.Move(i, dir)
 	if InCombatLockdown() then return end
 	local j = i + dir
-	if j < 1 or j > MAX then return end
+	if j < 1 or j > GW.EditLimit() then return end
 	local list = EditList()
 	list[i], list[j] = list[j], list[i]
 	AfterEdit()
@@ -1134,7 +1467,9 @@ function GW.IconFor(s)
 	return r.icon
 end
 
-GW.SMART, GW.SMART_ORDER, GW.MAX = SMART, SMART_ORDER, MAX
+GW.TEXT_ICON = TEXT_ICON
+
+GW.SMART, GW.SMART_ORDER, GW.MAX, GW.FOLDER_MAX = SMART, SMART_ORDER, MAX, FOLDER_MAX
 
 ---------------------------------------------------------------------------
 -- Events
@@ -1191,6 +1526,8 @@ ev:SetScript("OnEvent", function(_, event, arg1, arg2)
 
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		GW.Refresh()
+		-- Smart folders fill themselves once your spells and bags are loaded.
+		C_Timer.After(3, GW.AutoFill)
 		-- The gamepad bar finishes setting up a moment after login.
 		C_Timer.After(2, GW.Refresh)
 
@@ -1266,7 +1603,7 @@ local function ShowDebug()
 			local line = "Slice " .. i .. ": " .. (s and (s.kind .. " " .. tostring(s.smart or s.name or s.id or s.text)) or "empty")
 			if s and s.kind == "folder" then
 				local parts = {}
-				for j = 1, MAX do
+				for j = 1, FOLDER_MAX do
 					local c = s.slices and s.slices[j]
 					if c then parts[#parts + 1] = c.kind .. ":" .. tostring(c.smart or c.name or c.id or c.text) end
 				end

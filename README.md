@@ -16,6 +16,9 @@ Gamepad Wheel adds to the game's own UI instead of replacing it. It has one fram
   - **Emotes and chat commands:** `/wave`, `/cheer`, `/s Hello!`, `/e tips their hat`...
   - **Folders.**
 - **Sensible defaults:** Best food, Best drink, Mount, Hearthstone, then folders for Toys, Buffs, Professions and Emotes (with 8 emotes already in it).
+- **Smart folders:** Toys and Professions fill themselves with up to 8 of your toys and profession spells the first time there's something to add. After that they're yours to change.
+- **Pages:** a folder holds up to 40 slices, in pages of 8. Flip pages with the bumpers (or the mouse wheel).
+- **Set up without leaving the settings page:** click a slot's icon to pick from lists of your spells, profession spells, bag items, toys, mounts, macros and emotes (with search). Dragging from your spellbook or bags works too.
 - **Minimap addon menu entry** and a settings page under **Options → AddOns → Gamepad Wheel**.
 
 ## Install
@@ -25,7 +28,7 @@ Gamepad Wheel adds to the game's own UI instead of replacing it. It has one fram
 2. Make sure the folder is called `GamepadWheel` and contains `GamepadWheel.toc`.
 3. Turn on the gamepad UI and log in.
 4. Type `/gwheel`, click **Wheel button**, and press the button you want (hold LT or RT to use that layer). The settings window closes while you press, then comes back.
-5. Fill your wheel: drag things from your spellbook, bags, toy box, mount collection or macro window onto the slots, or use **Set...**.
+5. Change any slot: click its icon to pick from a list, or use **Set...** for smart slices, emotes and folders. Click a folder's icon to edit what's inside.
 
 Setting up the wheel is done with the mouse. Using it is all controller.
 
@@ -37,6 +40,7 @@ Setting up the wheel is done with the mouse. Using it is all controller.
 | Right stick (or left) | Point at a slice |
 | D-pad | Pick the slice closest to that direction |
 | A | Use the slice, or open a folder |
+| LB / RB | Previous / next page (folders with more than 8) |
 | B | Back out of a folder, or close the wheel |
 
 The wheel works **out of combat only**, and closes when combat starts.

@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (2026-12-03)
+## 1.0.0 (unreleased)
 
 First release.
 
@@ -10,5 +10,8 @@ First release.
 - Slices can be spells, items, toys, macros, mounts, emotes and chat commands, or smart slices: Best food, Best drink, Mount and Hearthstone.
 - Default wheel: Best food, Best drink, Mount, Hearthstone, and folders for Toys, Buffs, Professions and Emotes.
 - Edit the wheel with the mouse under Options → AddOns → Gamepad Wheel (or `/gwheel`): drag things onto slots, or use Set... for smart slices, emotes and folders.
+- Smart folders: Toys and Professions fill themselves with up to 8 of your toys and profession spells.
+- Folders hold up to 40 slices in pages of 8; the bumpers (or mouse wheel) flip pages.
+- A picker on the settings page lists your spells, profession spells, bag items, toys, mounts, macros and emotes, with search, so no other window is needed. Folders also get "Fill with..." options.
 - Out of combat only; the wheel closes when combat starts.
 - `/gwheel reset` puts your bar slot back; `/gwheel debug` for bug reports.
