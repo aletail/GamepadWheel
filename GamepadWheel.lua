@@ -715,8 +715,64 @@ function GW.SliceUsed(pos)
 		Print(e.r.missing)
 	else
 		if not page then lastRootPos = pos end
-		C_Timer.After(0, GW.Close)
+		C_Timer.After(0, function()
+			GW.Close()
+			GW.WatchPlacement()
+		end)
 	end
+end
+
+---------------------------------------------------------------------------
+-- Placing things in the world. Some toys and spells (campfires, ground
+-- spells...) wait for a confirm click after you use them. Forever's own
+-- action bar sends that click for you; after a wheel slice, A places it
+-- (the game's "click" binding) and B cancels, until placement ends.
+---------------------------------------------------------------------------
+local aimOwner = CreateFrame("Frame")
+local aiming, aimStart = false, 0
+
+local function PadHeld(binding)
+	local ok, held = pcall(function()
+		local dev = C_GamePad.GetActiveDeviceID()
+		local state = dev and C_GamePad.GetDeviceMappedState(dev)
+		local i = state and C_GamePad.ButtonBindingToIndex(binding)
+		return i and state.buttons[i + 1] or false
+	end)
+	return ok and held or false
+end
+
+local function StopAiming()
+	if not aiming then return end
+	aiming = false
+	aimOwner:SetScript("OnUpdate", nil)
+	if not InCombatLockdown() then ClearOverrideBindings(aimOwner) end
+end
+GW.StopAiming = StopAiming
+
+local aimCancel = CreateFrame("Button", "GamepadWheelAimCancel", UIParent)
+aimCancel:RegisterForClicks("AnyDown")
+aimCancel:SetScript("OnClick", function()
+	if SpellStopTargeting then SpellStopTargeting() end
+	StopAiming()
+end)
+
+function GW.WatchPlacement()
+	if InCombatLockdown() or not (SpellIsTargeting and SpellIsTargeting()) then return end
+	aiming, aimStart = true, GetTime()
+	local bound = false
+	aimOwner:SetScript("OnUpdate", function()
+		if not SpellIsTargeting() or InCombatLockdown() then
+			StopAiming()
+			return
+		end
+		-- Switch A over only once the press that used the slice is released.
+		if not bound and (not PadHeld("PAD1") or GetTime() - aimStart > 1) then
+			bound = true
+			SetOverrideBinding(aimOwner, true, "PAD1", "CAMERAORSELECTORMOVE")
+			SetOverrideBindingClick(aimOwner, true, "PAD2", "GamepadWheelAimCancel", "LeftButton")
+			Print(GetBindingText("PAD1") .. ": place it    " .. GetBindingText("PAD2") .. ": cancel")
+		end
+	end)
 end
 
 ---------------------------------------------------------------------------
@@ -1706,6 +1762,7 @@ ev:SetScript("OnEvent", function(_, event, arg1, arg2)
 	elseif event == "PLAYER_REGEN_DISABLED" then
 		-- Fires just before combat locks things down: close the wheel now.
 		GW.Close()
+		GW.StopAiming()
 
 	elseif event == "PLAYER_REGEN_ENABLED" then
 		QueueRefresh()
