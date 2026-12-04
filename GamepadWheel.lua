@@ -355,23 +355,21 @@ for i = 1, FOLDER_MAX / MAX do
 	pageDots[i] = d
 end
 
--- Controller button icons (Xbox / PlayStation, as the game shows them).
-local function Prompt(parent, key, fallback)
-	local ok, f = pcall(CreateFrame, "Frame", nil, parent, "InputIconTextureFrameTemplate")
-	if ok and f and f.SetInputKey and key then
-		pcall(f.SetInputKey, f, key)
-		f:SetSize(26, 26)
-		return f
-	end
-	f = CreateFrame("Frame", nil, parent)
+-- Controller button icons. GetBindingText gives the game's own icon for the
+-- connected controller (Xbox / PlayStation) as text, so nothing of
+-- Blizzard's is touched (using Blizzard's icon template from an addon
+-- taints the gamepad UI and causes "blocked action" popups).
+local function Prompt(parent, binding)
+	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(26, 26)
-	local t = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	t:SetPoint("CENTER")
-	t:SetText(fallback)
+	f.text = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+	f.text:SetPoint("CENTER")
+	f.binding = binding
+	function f:Refresh() self.text:SetText(GetBindingText(self.binding)) end
 	return f
 end
-local promptLB = Prompt(wheel, GAMEPAD_SHOULDER_LEFT, "LB")
-local promptRB = Prompt(wheel, GAMEPAD_SHOULDER_RIGHT, "RB")
+local promptLB = Prompt(wheel, "PADLSHOULDER")
+local promptRB = Prompt(wheel, "PADRSHOULDER")
 
 -- Bottom panel: the selected slice's name, a detail line, and A / B.
 local wFooter = wheel:CreateTexture(nil, "OVERLAY", nil, -1)
@@ -383,8 +381,8 @@ wName:SetWidth(300)
 local wSub = wheel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 wSub:SetPoint("TOP", wName, "BOTTOM", 0, -3)
 wSub:SetWidth(320)
-local promptA = Prompt(wheel, GAMEPAD_FACE_BOTTOM, "A")
-local promptB = Prompt(wheel, GAMEPAD_FACE_RIGHT, "B")
+local promptA = Prompt(wheel, "PAD1")
+local promptB = Prompt(wheel, "PAD2")
 local wUse = wheel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 local wBack = wheel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 promptA:SetPoint("TOP", wFooter, "CENTER", -70, -14)
@@ -599,6 +597,7 @@ function GW.Layout()
 			b:Hide()
 		end
 	end
+	for _, pr in ipairs({ promptLB, promptRB, promptA, promptB }) do pr:Refresh() end
 	wHeader:SetText(page and (CDB.slices[page] and CDB.slices[page].name or "Folder") or "Gamepad Wheel")
 	wBack:SetText(page and "Back" or "Close")
 	LayoutPages()
@@ -817,6 +816,12 @@ wheel:SetScript("OnHide", function(self)
 end)
 
 wheel:SetScript("OnUpdate", function()
+	-- Forever's own radial (Start) and ours never show together. (Checked
+	-- here rather than hooking Blizzard's frame, which could taint it.)
+	if type(GamepadRadial) == "table" and GamepadRadial.IsShown and GamepadRadial:IsShown() then
+		GW.Close()
+		return
+	end
 	local x, y = ReadStick()
 	if x and y and (x * x + y * y) > DEAD * DEAD then
 		local pos = SectorAt(math.deg(math.atan2(x, y)) % 360)
@@ -824,14 +829,6 @@ wheel:SetScript("OnUpdate", function()
 	end
 end)
 
--- Forever's own radial (Start) and ours never show together. Its addon
--- can load after ours, so this is called at login.
-local radialHooked = false
-function GW.HookRadial()
-	if radialHooked or type(GamepadRadial) ~= "table" or not GamepadRadial.HookScript then return end
-	radialHooked = true
-	GamepadRadial:HookScript("OnShow", function() GW.Close() end)
-end
 
 -- The wheel button presses this (through its slot macro or binding).
 local openBtn = CreateFrame("Button", OPEN_BUTTON, UIParent)
@@ -1748,7 +1745,6 @@ ev:SetScript("OnEvent", function(_, event, arg1, arg2)
 		return
 
 	elseif event == "PLAYER_ENTERING_WORLD" then
-		GW.HookRadial()
 		GW.Refresh()
 		-- Smart folders fill themselves once your spells and bags are loaded.
 		C_Timer.After(3, GW.AutoFill)
