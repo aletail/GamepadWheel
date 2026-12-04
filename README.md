@@ -8,9 +8,10 @@ Gamepad Wheel adds to the game's own UI instead of replacing it. It has one fram
 
 ## Features
 
+- **Looks like part of the game:** the wheel uses WoW Forever's own radial menu art, layout and sounds (the menu you get from Start), with the game's Xbox / PlayStation button icons.
 - **One button opens the wheel:** a d-pad or face button on any LT/RT layer (for example LT + RT + d-pad Up), or a bumper, stick click or keyboard key.
 - **Stick to choose, A to use, B to go back:** the right stick points at a slice (switchable to the left stick). The d-pad works too, and so does the mouse.
-- **Up to 8 slices, plus folders:** a slice can be a folder that opens a second wheel of its own 8 slices, so the things you use most are one flick away and everything else is two.
+- **8 slices, plus folders:** a slice can be a folder that opens a second wheel of its own 8 slices, so the things you use most are one flick away and everything else is two.
 - **Fully customizable:** drag a spell, item, toy, macro or mount onto any slice, or add:
   - **Smart slices** that pick from your bags each time: *Best food*, *Best drink*, *Mount* (a random favorite from your collection, or the mount in your bags) and *Hearthstone*.
   - **Emotes and chat commands:** `/wave`, `/cheer`, `/s Hello!`, `/e tips their hat`...

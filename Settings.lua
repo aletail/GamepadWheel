@@ -554,7 +554,7 @@ local function BuildSettings()
 	help:SetJustifyH("LEFT")
 	help:SetText("Click a slot's icon to pick from your spells, profession spells, bag items, toys, mounts, macros "
 		.. "or emotes. Click a folder's icon to edit it; folders hold up to 40 (pages of 8, flipped with the bumpers). "
-		.. "Set... has smart slices, emotes and folders. Empty slots are skipped on the wheel.")
+		.. "Set... has smart slices, emotes and folders. Empty slots on the main wheel stay empty, like the game's own menu.")
 	y = y - 44
 
 	local resetLayout = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")

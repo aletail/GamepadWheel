@@ -26,7 +26,6 @@ _G.GamepadWheel = GW
 
 local MAX = 8              -- slices per wheel (a stick is accurate to about 8 directions)
 local FOLDER_MAX = 40      -- slices in a folder (5 pages of 8)
-local RADIUS = 118         -- slice distance from the wheel's center
 local DEAD = 0.5           -- stick dead zone
 local ICON = "Interface\\Icons\\"
 local FOLDER_ICON = ICON .. "INV_Misc_Bag_08"
@@ -280,39 +279,118 @@ Resolve = function(s)
 end
 
 ---------------------------------------------------------------------------
--- The wheel
+-- The wheel. It's drawn like WoW Forever's own radial menu (Start), with the
+-- same art, layout and sounds (see Blizzard_Gamepad/UI/Radials/GamepadRadial).
+-- Slot 1 is at the top and the rest go clockwise; empty slots stay empty.
 ---------------------------------------------------------------------------
+local HIGHLIGHT_DISTANCE = 150   -- Blizzard's values
+local ICON_DISTANCE = 20
+local HIGHLIGHT_ROTATION_CORRECTION = 270
+
+-- Blizzard numbers its segments counter-clockwise from east; ours go
+-- clockwise from north. Slot p -> Blizzard segment id.
+local function BlizzID(p) return ((2 - (p - 1)) % 8) + 1 end
+local SEGMENT_CENTER = {  -- by Blizzard id
+	{ 150, 0 }, { 112, 112 }, { 0, 150 }, { -112, 112 },
+	{ -150, 0 }, { -112, -112 }, { 0, -150 }, { 112, -112 },
+}
+local LABEL_OFFSET = {    -- by Blizzard id: where the label sits from the icon
+	{ 60, 0 }, { 30, 45 }, { 0, 60 }, { -30, 45 },
+	{ -60, 0 }, { -30, -45 }, { 0, -60 }, { 30, -45 },
+}
+
+local function Sound(key)
+	local id = type(SOUNDKIT) == "table" and SOUNDKIT[key]
+	if id then PlaySound(id) end
+end
+
+local function Atlas(tex, name, useSize)
+	local ok = pcall(tex.SetAtlas, tex, name, useSize)
+	return ok and tex:GetAtlas() ~= nil
+end
+
 local wheel = CreateFrame("Frame", "GamepadWheelFrame", UIParent)
-wheel:SetSize(2 * RADIUS + 110, 2 * RADIUS + 110)
-wheel:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
+wheel:SetSize(400, 590)
+wheel:SetPoint("CENTER", UIParent, "CENTER", 312, 0)  -- where Forever's own radial sits
 wheel:SetFrameStrata("DIALOG")
 wheel:Hide()
 
-do
-	local bg = wheel:CreateTexture(nil, "BACKGROUND")
-	bg:SetAllPoints()
-	bg:SetColorTexture(0, 0, 0, 0.55)
+local wBackground = wheel:CreateTexture(nil, "OVERLAY", nil, -3)
+wBackground:SetPoint("CENTER", 0, 10)
+if not Atlas(wBackground, "gamepad-radial-menu-wheelbg", true) then
+	-- Fallback (outside WoW Forever): a dark disc.
+	wBackground:SetSize(400, 400)
+	wBackground:SetColorTexture(0, 0, 0, 0.6)
 	local mask = wheel:CreateMaskTexture()
 	mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-	mask:SetAllPoints()
-	bg:AddMaskTexture(mask)
+	mask:SetAllPoints(wBackground)
+	wBackground:AddMaskTexture(mask)
 end
 
-local wTitle = wheel:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-wTitle:SetPoint("CENTER", 0, 26)
-local wName = wheel:CreateFontString(nil, "ARTWORK", "GameFontHighlightLarge")
-wName:SetPoint("CENTER", 0, 4)
-wName:SetWidth(150)
-local wSub = wheel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-wSub:SetPoint("CENTER", 0, -18)
-wSub:SetWidth(150)
-local wHint = wheel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-wHint:SetPoint("TOP", wheel, "BOTTOM", 0, -6)
+local wHighlight = wheel:CreateTexture(nil, "OVERLAY", nil, -2)
+if not Atlas(wHighlight, "gamepad-radial-menu-selected", true) then
+	wHighlight:SetSize(90, 90)
+	wHighlight:SetColorTexture(1, 0.8, 0.2, 0.25)
+end
+wHighlight:Hide()
+
+local wHeader = wheel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+wHeader:SetPoint("BOTTOM", wheel, "TOP", 0, 25)
+wHeader:SetTextColor(1, 1, 1)
+
+-- Page dots (folders with more than 8), like the Main Menu's.
+local wPageBG = wheel:CreateTexture(nil, "OVERLAY", nil, -2)
+wPageBG:SetPoint("TOP", wHeader, "BOTTOM", 0, 4)
+Atlas(wPageBG, "gamepad-radial-menu-toptext", true)
+local pageDots = {}
+for i = 1, FOLDER_MAX / MAX do
+	local d = wheel:CreateTexture(nil, "OVERLAY")
+	d:SetSize(15, 15)
+	pageDots[i] = d
+end
+
+-- Controller button icons (Xbox / PlayStation, as the game shows them).
+local function Prompt(parent, key, fallback)
+	local ok, f = pcall(CreateFrame, "Frame", nil, parent, "InputIconTextureFrameTemplate")
+	if ok and f and f.SetInputKey and key then
+		pcall(f.SetInputKey, f, key)
+		f:SetSize(26, 26)
+		return f
+	end
+	f = CreateFrame("Frame", nil, parent)
+	f:SetSize(26, 26)
+	local t = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	t:SetPoint("CENTER")
+	t:SetText(fallback)
+	return f
+end
+local promptLB = Prompt(wheel, GAMEPAD_SHOULDER_LEFT, "LB")
+local promptRB = Prompt(wheel, GAMEPAD_SHOULDER_RIGHT, "RB")
+
+-- Bottom panel: the selected slice's name, a detail line, and A / B.
+local wFooter = wheel:CreateTexture(nil, "OVERLAY", nil, -1)
+wFooter:SetPoint("CENTER", wheel, "BOTTOM", 0, -5)
+Atlas(wFooter, "gamepad-radial-menu-bottomtext", true)
+local wName = wheel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+wName:SetPoint("CENTER", wFooter, "CENTER", 0, 22)
+wName:SetWidth(300)
+local wSub = wheel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+wSub:SetPoint("TOP", wName, "BOTTOM", 0, -3)
+wSub:SetWidth(320)
+local promptA = Prompt(wheel, GAMEPAD_FACE_BOTTOM, "A")
+local promptB = Prompt(wheel, GAMEPAD_FACE_RIGHT, "B")
+local wUse = wheel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+local wBack = wheel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+promptA:SetPoint("TOP", wFooter, "CENTER", -70, -14)
+wUse:SetPoint("LEFT", promptA, "RIGHT", 4, 0)
+wUse:SetText("Use")
+promptB:SetPoint("TOP", wFooter, "CENTER", 30, -14)
+wBack:SetPoint("LEFT", promptB, "RIGHT", 4, 0)
 
 local navOwner = CreateFrame("Frame")
 local page          -- nil = main wheel, or the index of the folder that's open
 local folderPage, pageCount = 1, 1   -- pages of 8 inside a folder
-local shown = {}    -- [position] = { index = i, slice = s, r = resolved }
+local shown = {}    -- [position 1-8] = { index = i, slice = s, r = resolved } (nil = empty)
 local selected = 1
 local lastRootPos   -- where you were on the main wheel before opening a folder
 
@@ -321,36 +399,56 @@ local PRESS = [[
 ]]
 local ATTRS = { "type", "spell", "item", "toy", "macro", "macrotext" }
 
+-- Where things go for slot p (relative to the wheel art's center).
+local function SegmentGeometry(p)
+	local id = BlizzID(p)
+	local deg = (id - 1) * 45
+	local cx, cy = SEGMENT_CENTER[id][1], SEGMENT_CENTER[id][2]
+	local ix = cx - ICON_DISTANCE * math.cos(math.rad(deg))
+	local iy = cy - ICON_DISTANCE * math.sin(math.rad(deg))
+	local hx = HIGHLIGHT_DISTANCE * math.cos(math.rad(deg))
+	local hy = HIGHLIGHT_DISTANCE * math.sin(math.rad(deg))
+	return ix, iy, hx, hy, math.rad(deg - HIGHLIGHT_ROTATION_CORRECTION), LABEL_OFFSET[id][1], LABEL_OFFSET[id][2]
+end
+
 local sliceButtons = {}
 for i = 1, MAX do
+	local ix, iy, hx, hy, rot, lx, ly = SegmentGeometry(i)
 	local b = CreateFrame("Button", "GamepadWheelSlice" .. i, wheel, "SecureActionButtonTemplate, SecureHandlerBaseTemplate")
-	b:SetSize(52, 52)
+	b:SetSize(56, 56)
+	b:SetPoint("CENTER", wBackground, "CENTER", ix, iy)
 	b:RegisterForClicks("AnyDown", "AnyUp")
 	b:SetAttribute("pressphase", true)
 	b:WrapScript(b, "OnClick", PRESS)
-	b.ring = b:CreateTexture(nil, "BACKGROUND")
-	b.ring:SetPoint("TOPLEFT", -4, 4)
-	b.ring:SetPoint("BOTTOMRIGHT", 4, -4)
-	b.ring:SetColorTexture(0.3, 0.7, 1, 0.6)
-	b.plate = b:CreateTexture(nil, "BORDER")
-	b.plate:SetAllPoints()
-	b.plate:SetColorTexture(0.1, 0.1, 0.12, 0.95)
 	b.icon = b:CreateTexture(nil, "ARTWORK")
-	b.icon:SetAllPoints()
-	b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-	b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	b.icon:SetSize(42, 42)
+	b.icon:SetPoint("CENTER")
+	local mask = b:CreateMaskTexture()
+	mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+	mask:SetAllPoints(b.icon)
+	b.icon:AddMaskTexture(mask)
+	b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 	b.text:SetPoint("CENTER")
-	b.text:SetWidth(50)
+	b.text:SetWidth(70)
 	b.count = b:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
-	b.count:SetPoint("BOTTOMRIGHT", -2, 2)
-	b.folder = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	b.folder:SetPoint("TOPRIGHT", -2, -2)
-	b.folder:SetText(">")
+	b.count:SetPoint("BOTTOMRIGHT", -4, 4)
+	b.label = wheel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	b.label:SetSize(90, 40)
+	b.label:SetWordWrap(true)
+	b.label:SetPoint("CENTER", b, "CENTER", lx, ly)
+	b.disabled = wheel:CreateTexture(nil, "OVERLAY", nil, -1)
+	if Atlas(b.disabled, "gamepad-radial-menu-disabled", true) then
+		b.disabled:SetPoint("CENTER", wBackground, "CENTER", hx, hy)
+		b.disabled:SetRotation(rot)
+	end
+	b.disabled:Hide()
+	b.hx, b.hy, b.rot = hx, hy, rot
 	b:SetScript("OnEnter", function(self) GW.Select(self.pos) end)
 	b:HookScript("OnClick", function(self, _, down)
 		if down ~= nil and down ~= Phase() then return end
 		GW.SliceUsed(self.pos)
 	end)
+	b.pos = i
 	b:Hide()
 	sliceButtons[i] = b
 end
@@ -363,97 +461,148 @@ local function CurrentList()
 	return CDB.slices
 end
 
-local function AngleOf(pos, n)
-	return (pos - 1) * 360 / n
+local function AngleOf(pos)
+	return (pos - 1) * 45
 end
 
--- The shown slice closest to an angle (0 = up, clockwise).
+-- The filled slot closest to an angle (0 = up, clockwise).
 local function Nearest(deg)
-	local n = #shown
-	if n == 0 then return nil end
 	local best, bestD
-	for pos = 1, n do
-		local d = math.abs(((deg - AngleOf(pos, n)) + 180) % 360 - 180)
-		if not bestD or d < bestD then best, bestD = pos, d end
+	for pos = 1, MAX do
+		if shown[pos] then
+			local d = math.abs(((deg - AngleOf(pos)) + 180) % 360 - 180)
+			if not bestD or d < bestD then best, bestD = pos, d end
+		end
 	end
 	return best
+end
+
+-- The slot whose segment an angle falls in (nil if it's empty).
+local function SectorAt(deg)
+	local pos = math.floor(((deg + 22.5) % 360) / 45) + 1
+	return shown[pos] and pos or nil
+end
+
+local function FirstFilled()
+	for pos = 1, MAX do if shown[pos] then return pos end end
 end
 
 function GW.Select(pos)
 	if not wheel:IsShown() or InCombatLockdown() then return end
 	local e = pos and shown[pos]
 	if not e then
-		wName:SetText(#shown == 0 and "Empty" or "")
-		wSub:SetText(#shown == 0 and "Add slices in /gwheel" or "")
+		wHighlight:Hide()
+		wName:SetText(FirstFilled() and "" or "Empty")
+		wSub:SetText(FirstFilled() and "" or "Add slices in /gwheel")
 		return
 	end
+	if pos ~= selected or not wHighlight:IsShown() then Sound("GAMEPAD_RADIAL_MENU_HIGHLIGHT") end
 	selected = pos
-	for p, b in ipairs(sliceButtons) do b.ring:SetShown(p == pos) end
+	local b = sliceButtons[pos]
+	wHighlight:ClearAllPoints()
+	wHighlight:SetPoint("CENTER", wBackground, "CENTER", b.hx, b.hy)
+	wHighlight:SetRotation(b.rot)
+	wHighlight:SetDesaturated(e.r.missing and true or false)
+	wHighlight:Show()
 	wName:SetText(e.r.name or "")
 	if e.r.missing then
 		wSub:SetText("|cffff6060" .. e.r.missing .. "|r")
 	else
 		wSub:SetText(e.r.sub or "")
 	end
+	wUse:SetText(e.r.folder and "Open" or "Use")
 	SetOverrideBindingClick(navOwner, true, "PAD1", "GamepadWheelSlice" .. pos, "LeftButton")
 	SetOverrideBindingClick(navOwner, true, "ENTER", "GamepadWheelSlice" .. pos, "LeftButton")
+end
+
+local function LayoutPages()
+	local paging = pageCount > 1
+	wPageBG:SetShown(paging)
+	promptLB:SetShown(paging)
+	promptRB:SetShown(paging)
+	local w = pageCount * 15 + (pageCount - 1) * 5
+	for i, d in ipairs(pageDots) do
+		if paging and i <= pageCount then
+			d:ClearAllPoints()
+			d:SetPoint("TOPLEFT", wHeader, "BOTTOM", -w / 2 + (i - 1) * 20, -24)
+			if not Atlas(d, "gamepad-radialgamemenu-cursorbg-" .. (i == folderPage and "neutral" or "inactive")) then
+				d:SetColorTexture(1, 0.82, 0, i == folderPage and 1 or 0.3)
+			end
+			d:Show()
+		else
+			d:Hide()
+		end
+	end
+	promptLB:ClearAllPoints()
+	promptLB:SetPoint("RIGHT", pageDots[1], "LEFT", -3, -2)
+	promptRB:ClearAllPoints()
+	promptRB:SetPoint("LEFT", pageDots[math.max(1, pageCount)], "RIGHT", 3, -2)
 end
 
 function GW.Layout()
 	if InCombatLockdown() or not CDB then return end
 	local list = CurrentList()
-	local all = {}
-	for i = 1, (page and FOLDER_MAX or MAX) do
-		if list[i] then all[#all + 1] = { index = i, slice = list[i] } end
-	end
-	pageCount = math.max(1, math.ceil(#all / MAX))
-	if folderPage > pageCount then folderPage = pageCount end
 	wipe(shown)
-	for k = (folderPage - 1) * MAX + 1, math.min(#all, folderPage * MAX) do
-		shown[#shown + 1] = all[k]
+	if page then
+		-- Folders: their slices fill the wheel in order, 8 per page.
+		local all = {}
+		for i = 1, FOLDER_MAX do
+			if list[i] then all[#all + 1] = { index = i, slice = list[i] } end
+		end
+		pageCount = math.max(1, math.ceil(#all / MAX))
+		if folderPage > pageCount then folderPage = pageCount end
+		for k = (folderPage - 1) * MAX + 1, math.min(#all, folderPage * MAX) do
+			shown[k - (folderPage - 1) * MAX] = all[k]
+		end
+	else
+		-- Main wheel: slot n is position n.
+		pageCount = 1
+		for i = 1, MAX do
+			if list[i] then shown[i] = { index = i, slice = list[i] } end
+		end
 	end
-	local n = #shown
 	local phase = Phase()
 	for pos, b in ipairs(sliceButtons) do
 		for _, a in ipairs(ATTRS) do b:SetAttribute(a, nil) end
 		local e = shown[pos]
 		if e then
 			e.r = Resolve(e.slice) or {}
-			local a = math.rad(AngleOf(pos, n))
-			b:ClearAllPoints()
-			b:SetPoint("CENTER", wheel, "CENTER", math.sin(a) * RADIUS, math.cos(a) * RADIUS)
 			for k, v in pairs(e.r.attrs or {}) do b:SetAttribute(k, v) end
 			b:SetAttribute("pressphase", phase)
 			if e.r.text then
 				b.icon:Hide()
 				b.text:SetText(e.r.text)
+				b.label:SetText("")
 			else
 				b.icon:SetTexture(e.r.icon or TEXT_ICON)
 				b.icon:Show()
 				b.text:SetText("")
+				b.label:SetText(e.r.name or "")
 			end
-			b.icon:SetDesaturated(e.r.missing and true or false)
+			local off = e.r.missing and true or false
+			b.icon:SetDesaturated(off)
+			b.disabled:SetShown(off and b.disabled:GetAtlas() ~= nil)
+			if off then b.label:SetTextColor(0.5, 0.5, 0.5) else b.label:SetTextColor(1, 0.82, 0) end
+			b.text:SetTextColor(off and 0.5 or 1, off and 0.5 or 1, off and 0.5 or 1)
 			b.count:SetText((e.r.count and e.r.count > 1) and e.r.count or "")
-			b.folder:SetShown(e.r.folder and true or false)
-			b.pos = pos
+			b.label:Show()
 			b:Show()
 		else
+			b.label:Hide()
+			b.disabled:Hide()
 			b:Hide()
 		end
 	end
-	local title = page and (CDB.slices[page] and CDB.slices[page].name or "Folder") or "Gamepad Wheel"
-	if pageCount > 1 then title = title .. "  " .. folderPage .. "/" .. pageCount end
-	wTitle:SetText(title)
-	wHint:SetText(GetBindingText("PAD1") .. ": use    " .. GetBindingText("PAD2") .. ": "
-		.. (page and "back" or "close") .. "    " .. (DB.stick == "Left" and "Left" or "Right") .. " stick: choose"
-		.. (pageCount > 1 and ("    " .. GetBindingText("PADLSHOULDER") .. "/" .. GetBindingText("PADRSHOULDER") .. ": page") or ""))
+	wHeader:SetText(page and (CDB.slices[page] and CDB.slices[page].name or "Folder") or "Gamepad Wheel")
+	wBack:SetText(page and "Back" or "Close")
+	LayoutPages()
 	GW.BindPages()
-	if n == 0 then
-		for _, b in ipairs(sliceButtons) do b.ring:Hide() end
+	if not FirstFilled() then
+		wHighlight:Hide()
 		SetOverrideBindingClick(navOwner, true, "PAD1", "GamepadWheelNav", "Back")
 		GW.Select(nil)
 	else
-		if selected > n then selected = 1 end
+		if not shown[selected] then selected = FirstFilled() end
 		GW.Select(selected)
 	end
 end
@@ -500,6 +649,7 @@ function GW.FlipPage(dir)
 	if InCombatLockdown() or pageCount <= 1 then return end
 	folderPage = ((folderPage - 1 + dir) % pageCount) + 1
 	selected = 1
+	Sound("GAMEPAD_RADIAL_MENU_TAB_OVER")
 	GW.Layout()
 end
 
@@ -512,6 +662,7 @@ function GW.Open()
 	if InCombatLockdown() then Print("The wheel works out of combat only."); return end
 	page, selected, folderPage = nil, lastRootPos or 1, 1
 	wheel:Show()
+	Sound("GAMEPAD_RADIAL_MENU_OPEN")
 	BindNav()
 	GW.Layout()
 end
@@ -520,6 +671,7 @@ function GW.Close()
 	GW.Step("close wheel")
 	if InCombatLockdown() then return end
 	ClearOverrideBindings(navOwner)
+	if wheel:IsShown() then Sound("GAMEPAD_RADIAL_MENU_CLOSE") end
 	wheel:Hide()
 end
 
@@ -605,10 +757,19 @@ end)
 wheel:SetScript("OnUpdate", function()
 	local x, y = ReadStick()
 	if x and y and (x * x + y * y) > DEAD * DEAD then
-		local pos = Nearest(math.deg(math.atan2(x, y)) % 360)
-		if pos and pos ~= selected then GW.Select(pos) end
+		local pos = SectorAt(math.deg(math.atan2(x, y)) % 360)
+		if pos and (pos ~= selected or not wHighlight:IsShown()) then GW.Select(pos) end
 	end
 end)
+
+-- Forever's own radial (Start) and ours never show together. Its addon
+-- can load after ours, so this is called at login.
+local radialHooked = false
+function GW.HookRadial()
+	if radialHooked or type(GamepadRadial) ~= "table" or not GamepadRadial.HookScript then return end
+	radialHooked = true
+	GamepadRadial:HookScript("OnShow", function() GW.Close() end)
+end
 
 -- The wheel button presses this (through its slot macro or binding).
 local openBtn = CreateFrame("Button", OPEN_BUTTON, UIParent)
@@ -1525,6 +1686,7 @@ ev:SetScript("OnEvent", function(_, event, arg1, arg2)
 		return
 
 	elseif event == "PLAYER_ENTERING_WORLD" then
+		GW.HookRadial()
 		GW.Refresh()
 		-- Smart folders fill themselves once your spells and bags are loaded.
 		C_Timer.After(3, GW.AutoFill)
