@@ -796,33 +796,26 @@ local function MappedSticks()
 	return ok and sticks or nil
 end
 
+-- While the wheel is open it listens to the sticks the way Forever's own
+-- radial does: the handler keeps the stick you choose with (returns false,
+-- so it doesn't turn the camera) and passes the other one on to the game
+-- (returns true, so the left stick still moves you and steers an auto-run).
+-- Forever calls the sticks "Movement" (left) and "Camera" (right).
+local CHOOSE_STICK = { Right = "Camera", Left = "Movement" }
+local listening = false
+local stickX, stickY = 0, 0
+
 local function ReadStick()
+	if listening then return stickX, stickY end
+	-- Fallback if the client can't listen to sticks: read the controller.
 	local sticks = MappedSticks()
 	local s = sticks and sticks[DB.stick == "Left" and 1 or 2]
 	if s and s.x then return s.x, s.y end
 end
 GW.MappedSticks = MappedSticks
 
--- The wheel doesn't capture the sticks (that would take the left stick
--- too, and stop you moving or steering an auto-run, unlike Forever's own
--- radial). It reads the stick it chooses with straight from the
--- controller, and while it's open the right stick's camera turning is
--- paused (camera speeds set to 0, then put back). The original speeds are
--- saved first, so they come back at the next login even if the game closed
--- with the wheel open.
-local CAMERA_CVARS = { "GamePadCameraYawSpeed", "GamePadCameraPitchSpeed" }
-
-local function HoldCamera()
-	if DB.stick == "Left" or DB.savedCamera then return end
-	local saved = {}
-	for _, cv in ipairs(CAMERA_CVARS) do
-		local v = GetCVar(cv)
-		if v ~= nil then saved[cv] = v end
-	end
-	DB.savedCamera = saved
-	for cv in pairs(saved) do SetCVar(cv, "0") end
-end
-
+-- An earlier test build paused camera turning through the camera speed
+-- settings instead; this puts back any speeds it saved.
 function GW.ReleaseCamera()
 	local saved = DB and DB.savedCamera
 	if not saved then return end
@@ -830,14 +823,27 @@ function GW.ReleaseCamera()
 	for cv, v in pairs(saved) do SetCVar(cv, v) end
 end
 
-wheel:SetScript("OnShow", function()
+if wheel.EnableGamePadStick then
+	wheel:SetScript("OnGamepadStick", function(_, stick, x, y)
+		if stick == CHOOSE_STICK[DB.stick == "Left" and "Left" or "Right"] then
+			stickX, stickY = x, y
+			return false  -- handled: this stick picks slices, not the camera
+		end
+		return true  -- not ours: the game gets it
+	end)
+end
+
+wheel:SetScript("OnShow", function(self)
 	GW.Step("wheel shown")
-	HoldCamera()
+	stickX, stickY = 0, 0
+	listening = self.EnableGamePadStick and pcall(self.EnableGamePadStick, self, true) or false
 end)
-wheel:SetScript("OnHide", function()
+wheel:SetScript("OnHide", function(self)
 	GW.Step("wheel hidden")
-	GW.ReleaseCamera()
+	if listening then pcall(self.EnableGamePadStick, self, false) end
+	listening = false
 end)
+
 
 wheel:SetScript("OnUpdate", function()
 	-- Forever's own radial (Start) and ours never show together. (Checked
@@ -1833,8 +1839,9 @@ local function ShowDebug()
 		return MACRO .. " macro: " .. (body and (body:gsub("\n", " | ")) or "none")
 	end)
 	Add(function()
-		return "Stick: " .. tostring(DB.stick) .. "   Camera speeds: " .. tostring(GetCVar("GamePadCameraYawSpeed")) .. " / " .. tostring(GetCVar("GamePadCameraPitchSpeed"))
-			.. (DB.savedCamera and " (paused)" or "")
+		return "Stick: " .. tostring(DB.stick) .. " (" .. CHOOSE_STICK[DB.stick == "Left" and "Left" or "Right"] .. ")"
+			.. "   Listening: " .. tostring(listening) .. "   Camera speeds: " .. tostring(GetCVar("GamePadCameraYawSpeed"))
+			.. " / " .. tostring(GetCVar("GamePadCameraPitchSpeed"))
 			.. "   Mapped sticks: " .. tostring(MappedSticks() and #MappedSticks() or "none")
 			.. "   ActionButtonUseKeyDown: " .. tostring(GetCVar("ActionButtonUseKeyDown"))
 	end)
