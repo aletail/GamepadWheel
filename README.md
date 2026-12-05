@@ -28,7 +28,7 @@ Gamepad Wheel adds to the game's own UI instead of replacing it. It has one fram
    `World of Warcraft\_forever_\Interface\AddOns\`
 2. Make sure the folder is called `GamepadWheel` and contains `GamepadWheel.toc`.
 3. Turn on the gamepad UI and log in.
-4. Type `/gwheel`, click **Wheel button**, and press the button you want (hold LT or RT to use that layer). The settings window closes while you press, then comes back.
+4. Type `/gwheel`, click **Wheel button**, and press the button you want (hold LT and/or RT to use that layer; B cancels). The settings window stays open.
 5. Change any slot: click its icon to pick from a list, or use **Set...** for smart slices, emotes and folders. Click a folder's icon to edit what's inside.
 
 Setting up the wheel is done with the mouse. Using it is all controller.

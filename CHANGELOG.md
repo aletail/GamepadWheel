@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Changed: setting the wheel button keeps the settings window open. Your press is read straight from the controller (the menu ignores it), and the bar slot is worked out the way WoW Forever's bar does it. B cancels.
 - Changed: the left stick keeps moving your character while the wheel is open (so you can keep steering an auto-run). While you push the right stick to pick a slice, it doesn't turn the camera; the left stick pauses only during that push.
 - Fixed: "An action was blocked" popups (SetPreferredGamepadInteractTarget). Gamepad Wheel no longer clears or resets its bindings when combat starts or ends, or at login, unless something changed; doing that could disturb WoW Forever's own gamepad UI.
 
