@@ -624,7 +624,12 @@ nav:SetScript("OnClick", function(_, button)
 	if pos then GW.Select(pos) end
 end)
 
+-- Bindings are only touched when something changes: changing them makes
+-- Forever's gamepad UI update itself, and doing that from addon code at
+-- the wrong moment (combat starting or ending) can taint it.
+local navBound = false
 local function BindNav()
+	navBound = true
 	ClearOverrideBindings(navOwner)
 	SetOverrideBindingClick(navOwner, true, "PADDUP", "GamepadWheelNav", "Up")
 	SetOverrideBindingClick(navOwner, true, "PADDRIGHT", "GamepadWheelNav", "Right")
@@ -675,9 +680,14 @@ end
 function GW.Close()
 	GW.Step("close wheel")
 	if InCombatLockdown() then return end
-	ClearOverrideBindings(navOwner)
-	if wheel:IsShown() then Sound("GAMEPAD_RADIAL_MENU_CLOSE") end
-	wheel:Hide()
+	if navBound then
+		navBound = false
+		ClearOverrideBindings(navOwner)
+	end
+	if wheel:IsShown() then
+		Sound("GAMEPAD_RADIAL_MENU_CLOSE")
+		wheel:Hide()
+	end
 end
 
 function GW.Toggle()
@@ -1054,11 +1064,12 @@ end
 local keyOwner = CreateFrame("Frame")
 function GW.ApplyKeys()
 	if not CDB or InCombatLockdown() then return end
-	ClearOverrideBindings(keyOwner)
 	local b = CDB.button
-	if b and not b.slot and b.key then
-		SetOverrideBindingClick(keyOwner, true, b.key, OPEN_BUTTON, "LeftButton")
-	end
+	local want = (b and not b.slot and b.key) or false
+	if want == GW.appliedKey then return end  -- nothing to change
+	if GW.appliedKey then ClearOverrideBindings(keyOwner) end
+	if want then SetOverrideBindingClick(keyOwner, true, want, OPEN_BUTTON, "LeftButton") end
+	GW.appliedKey = want
 end
 
 function GW.Refresh()
@@ -1204,6 +1215,7 @@ function GW.Reset()
 	local idx = GetMacroIndexByName(MACRO)
 	if idx and idx > 0 then DeleteMacro(idx) end
 	ClearOverrideBindings(keyOwner)
+	GW.appliedKey = false
 	GW.Refresh()
 	RefreshPanel()
 	Print("Reset: the wheel button is cleared and your bar slot is back the way it was. Your wheel's slices are kept.")
@@ -1707,8 +1719,8 @@ ev:RegisterEvent("ADDON_ACTION_FORBIDDEN")
 
 -- Blocked actions (the "An action was blocked" popup), for bug reports.
 local blockedLog = {}
-local lastStep = "none"
-function GW.Step(what) lastStep = what end
+local lastStep, lastStepTime = "none", 0
+function GW.Step(what) lastStep, lastStepTime = what, GetTime() end
 
 local refreshQueued = false
 local function QueueRefresh()
@@ -1723,9 +1735,9 @@ end
 ev:SetScript("OnEvent", function(_, event, arg1, arg2)
 	if event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
 		if arg1 ~= ADDON then return end
-		local line = string.format("%s: %s (last step: %s, wheel open: %s, combat: %s)",
+		local line = string.format("%s: %s (last step: %s, %.1fs ago, wheel open: %s, combat: %s)",
 			event == "ADDON_ACTION_FORBIDDEN" and "Forbidden" or "Blocked", tostring(arg2),
-			lastStep, tostring(GamepadWheelFrame:IsShown()), tostring(InCombatLockdown()))
+			lastStep, GetTime() - lastStepTime, tostring(GamepadWheelFrame:IsShown()), tostring(InCombatLockdown()))
 		table.insert(blockedLog, 1, line)
 		blockedLog[9] = nil
 		Print("|cffff6060" .. line .. "|r  Please send this to the author (also in /gwheel debug).")

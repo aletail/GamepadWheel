@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: "An action was blocked" popups (SetPreferredGamepadInteractTarget). Gamepad Wheel no longer clears or resets its bindings when combat starts or ends, or at login, unless something changed; doing that could disturb WoW Forever's own gamepad UI.
+
 ## 1.0.0 (2026-12-03)
 
 First release.
