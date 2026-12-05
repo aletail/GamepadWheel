@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Changed: the left stick keeps moving your character while the wheel is open (so you can keep steering an auto-run), and the right stick only picks slices, without turning the camera. This is how WoW Forever's own radial handles the sticks.
+- Changed: the left stick keeps moving your character while the wheel is open (so you can keep steering an auto-run). While you push the right stick to pick a slice, it doesn't turn the camera; the left stick pauses only during that push.
 - Fixed: "An action was blocked" popups (SetPreferredGamepadInteractTarget). Gamepad Wheel no longer clears or resets its bindings when combat starts or ends, or at login, unless something changed; doing that could disturb WoW Forever's own gamepad UI.
 
 ## 1.0.0 (2026-12-03)

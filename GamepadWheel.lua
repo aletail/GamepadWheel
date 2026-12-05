@@ -796,23 +796,43 @@ local function MappedSticks()
 	return ok and sticks or nil
 end
 
--- While the wheel is open it listens to the sticks the way Forever's own
--- radial does: the handler keeps the stick you choose with (returns false,
--- so it doesn't turn the camera) and passes the other one on to the game
--- (returns true, so the left stick still moves you and steers an auto-run).
--- Forever calls the sticks "Movement" (left) and "Camera" (right).
+-- Sticks. For an addon, taking stick input (EnableGamePadStick) takes both
+-- sticks: unlike Forever's own radial, the game ignores an addon asking to
+-- pass one stick on. So the wheel reads the stick you choose with straight
+-- from the controller, and takes stick input only while that stick is
+-- pushed (so it doesn't turn the camera while you aim). The rest of the
+-- time the left stick moves you as usual. Forever calls the sticks
+-- "Movement" (left) and "Camera" (right).
 local CHOOSE_STICK = { Right = "Camera", Left = "Movement" }
-local listening = false
-local stickX, stickY = 0, 0
+local CAPTURE_AT = 0.2   -- how far the stick is pushed before the wheel takes it
+local capturing = false
 
-local function ReadStick()
-	if listening then return stickX, stickY end
-	-- Fallback if the client can't listen to sticks: read the controller.
-	local sticks = MappedSticks()
-	local s = sticks and sticks[DB.stick == "Left" and 1 or 2]
-	if s and s.x then return s.x, s.y end
+-- x, y and how far it's pushed (0-1) for a stick by Forever's name.
+local function StickState(config)
+	local ok, x, y, len = pcall(function()
+		local dev = C_GamePad.GetActiveDeviceID()
+		local state = dev and C_GamePad.GetDeviceMappedState(dev)
+		if not (state and state.sticks) then return nil end
+		local index
+		if C_GamePad.StickIndexToConfigName then
+			for i = 1, (state.stickCount or #state.sticks) do
+				if C_GamePad.StickIndexToConfigName(i - 1) == config then index = i; break end
+			end
+		end
+		index = index or (config == "Movement" and 1 or 2)
+		local s = state.sticks[index]
+		if not s then return nil end
+		return s.x, s.y, s.len or math.sqrt(s.x * s.x + s.y * s.y)
+	end)
+	if ok then return x, y, len end
 end
+GW.StickState = StickState
 GW.MappedSticks = MappedSticks
+
+local function Capture(on)
+	if on == capturing or not wheel.EnableGamePadStick then return end
+	if pcall(wheel.EnableGamePadStick, wheel, on) then capturing = on end
+end
 
 -- An earlier test build paused camera turning through the camera speed
 -- settings instead; this puts back any speeds it saved.
@@ -825,34 +845,20 @@ end
 
 local stickEvents = {}  -- per stick name, for /gwheel debug
 GW.stickEvents = stickEvents
-
 if wheel.EnableGamePadStick then
-	wheel:SetScript("OnGamepadStick", function(self, stick, x, y)
+	wheel:SetScript("OnGamepadStick", function(_, stick)
 		stickEvents[stick] = (stickEvents[stick] or 0) + 1
-		local ours = stick == CHOOSE_STICK[DB.stick == "Left" and "Left" or "Right"]
-		-- Per event, like keys: pass the other stick on to the game.
-		if self.SetPropagateKeyboardInput and not InCombatLockdown() then
-			pcall(self.SetPropagateKeyboardInput, self, not ours)
-		end
-		if ours then
-			stickX, stickY = x, y
-			return false  -- handled: this stick picks slices, not the camera
-		end
-		return true  -- not ours: the game gets it
+		return false
 	end)
 end
 
-wheel:SetScript("OnShow", function(self)
+wheel:SetScript("OnShow", function()
 	GW.Step("wheel shown")
-	stickX, stickY = 0, 0
-	listening = self.EnableGamePadStick and pcall(self.EnableGamePadStick, self, true) or false
 end)
-wheel:SetScript("OnHide", function(self)
+wheel:SetScript("OnHide", function()
 	GW.Step("wheel hidden")
-	if listening then pcall(self.EnableGamePadStick, self, false) end
-	listening = false
+	Capture(false)
 end)
-
 
 wheel:SetScript("OnUpdate", function()
 	-- Forever's own radial (Start) and ours never show together. (Checked
@@ -861,7 +867,8 @@ wheel:SetScript("OnUpdate", function()
 		GW.Close()
 		return
 	end
-	local x, y = ReadStick()
+	local x, y, len = StickState(CHOOSE_STICK[DB.stick == "Left" and "Left" or "Right"])
+	Capture((len or 0) > CAPTURE_AT)
 	if x and y and (x * x + y * y) > DEAD * DEAD then
 		local pos = SectorAt(math.deg(math.atan2(x, y)) % 360)
 		if pos and (pos ~= selected or not wHighlight:IsShown()) then GW.Select(pos) end
@@ -1850,8 +1857,10 @@ local function ShowDebug()
 	Add(function()
 		local ev = {}
 		for k, v in pairs(stickEvents) do ev[#ev + 1] = k .. "=" .. v end
+		local sx, sy, sl = StickState(CHOOSE_STICK[DB.stick == "Left" and "Left" or "Right"])
 		return "Stick: " .. tostring(DB.stick) .. " (" .. CHOOSE_STICK[DB.stick == "Left" and "Left" or "Right"] .. ")"
-			.. "   Listening: " .. tostring(listening) .. "   Stick events: " .. (#ev > 0 and table.concat(ev, " ") or "none")
+			.. string.format(" now %.2f, %.2f (%.2f)", sx or 0, sy or 0, sl or 0)
+			.. "   Capturing: " .. tostring(capturing) .. "   Stick events: " .. (#ev > 0 and table.concat(ev, " ") or "none")
 			.. "   Camera speeds: " .. tostring(GetCVar("GamePadCameraYawSpeed")) .. " / " .. tostring(GetCVar("GamePadCameraPitchSpeed"))
 			.. "   Mapped sticks: " .. tostring(MappedSticks() and #MappedSticks() or "none")
 			.. "   ActionButtonUseKeyDown: " .. tostring(GetCVar("ActionButtonUseKeyDown"))
