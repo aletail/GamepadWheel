@@ -1165,15 +1165,31 @@ catcher:SetFrameStrata("FULLSCREEN_DIALOG")
 catcher:SetToplevel(true)
 catcher:Hide()
 
-local function StopPick()
-	picking = nil
+-- After a pick (or cancel), the catcher keeps swallowing presses until the
+-- button you pressed is released, or a moment passes: WoW Forever's menus
+-- act on the release, so letting it through would click or close things.
+local draining, drainKey, drainStart = false, nil, 0
+local function FinishCatcher()
+	draining, drainKey = false, nil
 	catcher:SetScript("OnKeyDown", nil)
+	catcher:SetScript("OnKeyUp", nil)
 	catcher:SetScript("OnGamePadButtonDown", nil)
+	catcher:SetScript("OnGamePadButtonUp", nil)
 	catcher:SetScript("OnUpdate", nil)
 	catcher:EnableKeyboard(false)
 	if catcher.EnableGamePadButton then catcher:EnableGamePadButton(false) end
 	if catcher.SetPropagateKeyboardInput then catcher:SetPropagateKeyboardInput(true) end
 	catcher:Hide()
+end
+
+-- heldKey: the key just pressed; swallow until it's released.
+local function StopPick(heldKey)
+	picking = nil
+	if heldKey and catcher:IsShown() then
+		draining, drainKey, drainStart = true, heldKey, GetTime()
+	else
+		FinishCatcher()
+	end
 	RefreshPanel()
 end
 
@@ -1193,6 +1209,10 @@ local IGNORE = {
 
 local lastCatchKey, lastCatchTime = nil, 0
 local function Catch(self, key)
+	if draining then
+		if self.SetPropagateKeyboardInput then self:SetPropagateKeyboardInput(false) end
+		return
+	end
 	if not picking or GetTime() - pickStart < 0.2 then return end
 	-- A controller press can arrive both as a key and as a gamepad button.
 	if key == lastCatchKey and GetTime() - lastCatchTime < 0.1 then return end
@@ -1203,20 +1223,31 @@ local function Catch(self, key)
 	end
 	-- Everything else stays here, so the menu doesn't act on it.
 	if self.SetPropagateKeyboardInput then self:SetPropagateKeyboardInput(false) end
-	if key == "ESCAPE" then StopPick(); Print("Cancelled."); return end
+	if key == "ESCAPE" then StopPick(key); Print("Cancelled."); return end
 	local layer = HeldLayer()
-	if key == "PAD2" and not layer then StopPick(); Print("Cancelled."); return end
+	if key == "PAD2" and not layer then StopPick(key); Print("Cancelled."); return end
 	if BAR_POSITION[key] then
 		local slot, why = BarSlotFor(key, layer)
 		if not slot then Print(why); return end  -- keep picking
-		StopPick()
+		StopPick(key)
 		Assign({ slot = slot, key = key, layer = layer })
 		return
 	end
-	StopPick()
+	StopPick(key)
 	local combo = (IsAltKeyDown() and "ALT-" or "") .. (IsControlKeyDown() and "CTRL-" or "")
 		.. (IsShiftKeyDown() and "SHIFT-" or "") .. key
 	Assign({ key = combo })
+end
+
+-- Releases: triggers pass through; everything else stays here. The
+-- release of the key a pick ended on finishes picking.
+local function CatchUp(self, key)
+	if IGNORE[key] then
+		if self.SetPropagateKeyboardInput then self:SetPropagateKeyboardInput(true) end
+		return
+	end
+	if self.SetPropagateKeyboardInput then self:SetPropagateKeyboardInput(false) end
+	if draining and key == drainKey then FinishCatcher() end
 end
 
 function GW.StartPick()
@@ -1227,14 +1258,19 @@ function GW.StartPick()
 	pickStart = GetTime()
 	Print("Press the button for the wheel now (hold LT or RT for that layer); B cancels. Pick an empty bar slot: whatever is there is replaced until you clear it.")
 	catcher:Show()
+	draining, drainKey = false, nil
 	catcher:SetScript("OnKeyDown", Catch)
+	catcher:SetScript("OnKeyUp", CatchUp)
 	catcher:EnableKeyboard(true)
 	if catcher.EnableGamePadButton then
 		catcher:SetScript("OnGamePadButtonDown", Catch)
+		catcher:SetScript("OnGamePadButtonUp", CatchUp)
 		catcher:EnableGamePadButton(true)
 	end
 	catcher:SetScript("OnUpdate", function()
-		if picking and GetTime() - pickStart > 15 then
+		if draining then
+			if GetTime() - drainStart > 1 then FinishCatcher() end
+		elseif picking and GetTime() - pickStart > 15 then
 			Print("No button pressed; picking cancelled.")
 			StopPick()
 		end
