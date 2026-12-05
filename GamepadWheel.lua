@@ -823,9 +823,18 @@ function GW.ReleaseCamera()
 	for cv, v in pairs(saved) do SetCVar(cv, v) end
 end
 
+local stickEvents = {}  -- per stick name, for /gwheel debug
+GW.stickEvents = stickEvents
+
 if wheel.EnableGamePadStick then
-	wheel:SetScript("OnGamepadStick", function(_, stick, x, y)
-		if stick == CHOOSE_STICK[DB.stick == "Left" and "Left" or "Right"] then
+	wheel:SetScript("OnGamepadStick", function(self, stick, x, y)
+		stickEvents[stick] = (stickEvents[stick] or 0) + 1
+		local ours = stick == CHOOSE_STICK[DB.stick == "Left" and "Left" or "Right"]
+		-- Per event, like keys: pass the other stick on to the game.
+		if self.SetPropagateKeyboardInput and not InCombatLockdown() then
+			pcall(self.SetPropagateKeyboardInput, self, not ours)
+		end
+		if ours then
 			stickX, stickY = x, y
 			return false  -- handled: this stick picks slices, not the camera
 		end
@@ -1839,9 +1848,11 @@ local function ShowDebug()
 		return MACRO .. " macro: " .. (body and (body:gsub("\n", " | ")) or "none")
 	end)
 	Add(function()
+		local ev = {}
+		for k, v in pairs(stickEvents) do ev[#ev + 1] = k .. "=" .. v end
 		return "Stick: " .. tostring(DB.stick) .. " (" .. CHOOSE_STICK[DB.stick == "Left" and "Left" or "Right"] .. ")"
-			.. "   Listening: " .. tostring(listening) .. "   Camera speeds: " .. tostring(GetCVar("GamePadCameraYawSpeed"))
-			.. " / " .. tostring(GetCVar("GamePadCameraPitchSpeed"))
+			.. "   Listening: " .. tostring(listening) .. "   Stick events: " .. (#ev > 0 and table.concat(ev, " ") or "none")
+			.. "   Camera speeds: " .. tostring(GetCVar("GamePadCameraYawSpeed")) .. " / " .. tostring(GetCVar("GamePadCameraPitchSpeed"))
 			.. "   Mapped sticks: " .. tostring(MappedSticks() and #MappedSticks() or "none")
 			.. "   ActionButtonUseKeyDown: " .. tostring(GetCVar("ActionButtonUseKeyDown"))
 	end)
