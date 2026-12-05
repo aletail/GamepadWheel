@@ -1180,6 +1180,7 @@ local function FinishCatcher()
 	if catcher.EnableGamePadButton then catcher:EnableGamePadButton(false) end
 	if catcher.SetPropagateKeyboardInput then catcher:SetPropagateKeyboardInput(true) end
 	catcher:Hide()
+	RefreshPanel()
 end
 
 -- heldKey: the key just pressed; swallow until it's released.
