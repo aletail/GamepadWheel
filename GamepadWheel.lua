@@ -787,8 +787,6 @@ end
 ---------------------------------------------------------------------------
 -- Reading the stick while the wheel is open
 ---------------------------------------------------------------------------
-local stickLive = {}  -- latest values from OnGamePadStick, by stick name
-
 local function MappedSticks()
 	local ok, sticks = pcall(function()
 		local dev = C_GamePad.GetActiveDeviceID()
@@ -802,27 +800,43 @@ local function ReadStick()
 	local sticks = MappedSticks()
 	local s = sticks and sticks[DB.stick == "Left" and 1 or 2]
 	if s and s.x then return s.x, s.y end
-	s = stickLive[DB.stick]
-	if s then return s.x, s.y end
 end
 GW.MappedSticks = MappedSticks
 
-if wheel.EnableGamePadStick then
-	wheel:SetScript("OnGamePadStick", function(_, stick, x, y)
-		stickLive[stick] = { x = x, y = y }
-	end)
+-- The wheel doesn't capture the sticks (that would take the left stick
+-- too, and stop you moving or steering an auto-run, unlike Forever's own
+-- radial). It reads the stick it chooses with straight from the
+-- controller, and while it's open the right stick's camera turning is
+-- paused (camera speeds set to 0, then put back). The original speeds are
+-- saved first, so they come back at the next login even if the game closed
+-- with the wheel open.
+local CAMERA_CVARS = { "GamePadCameraYawSpeed", "GamePadCameraPitchSpeed" }
+
+local function HoldCamera()
+	if DB.stick == "Left" or DB.savedCamera then return end
+	local saved = {}
+	for _, cv in ipairs(CAMERA_CVARS) do
+		local v = GetCVar(cv)
+		if v ~= nil then saved[cv] = v end
+	end
+	DB.savedCamera = saved
+	for cv in pairs(saved) do SetCVar(cv, "0") end
 end
 
-wheel:SetScript("OnShow", function(self)
-	-- Keeps the stick from also turning the camera while you choose.
-	GW.Step("capture stick")
-	if self.EnableGamePadStick then pcall(self.EnableGamePadStick, self, true) end
+function GW.ReleaseCamera()
+	local saved = DB and DB.savedCamera
+	if not saved then return end
+	DB.savedCamera = nil
+	for cv, v in pairs(saved) do SetCVar(cv, v) end
+end
+
+wheel:SetScript("OnShow", function()
 	GW.Step("wheel shown")
+	HoldCamera()
 end)
-wheel:SetScript("OnHide", function(self)
-	GW.Step("release stick")
-	if self.EnableGamePadStick then pcall(self.EnableGamePadStick, self, false) end
-	wipe(stickLive)
+wheel:SetScript("OnHide", function()
+	GW.Step("wheel hidden")
+	GW.ReleaseCamera()
 end)
 
 wheel:SetScript("OnUpdate", function()
@@ -1750,6 +1764,7 @@ ev:SetScript("OnEvent", function(_, event, arg1, arg2)
 		for k, v in pairs(DEFAULTS) do if DB[k] == nil then DB[k] = v end end
 		for k, v in pairs(CHAR_DEFAULTS) do if CDB[k] == nil then CDB[k] = v end end
 		if CDB.slices == nil then CDB.slices = DeepCopy(PRESET) end
+		GW.ReleaseCamera()  -- in case the game closed with the wheel open
 		GW.DB, GW.CDB = DB, CDB
 		ev:UnregisterEvent("ADDON_LOADED")
 
@@ -1764,8 +1779,9 @@ ev:SetScript("OnEvent", function(_, event, arg1, arg2)
 		C_Timer.After(2, GW.Refresh)
 
 	elseif event == "PLAYER_LOGOUT" then
-		-- Leave the bars clean in case the addon is turned off.
+		-- Leave the bars and camera clean in case the addon is turned off.
 		RestoreSlot()
+		GW.ReleaseCamera()
 
 	elseif event == "PLAYER_REGEN_DISABLED" then
 		-- Fires just before combat locks things down: close the wheel now.
@@ -1817,7 +1833,8 @@ local function ShowDebug()
 		return MACRO .. " macro: " .. (body and (body:gsub("\n", " | ")) or "none")
 	end)
 	Add(function()
-		return "Stick: " .. tostring(DB.stick) .. "   EnableGamePadStick: " .. tostring(wheel.EnableGamePadStick ~= nil)
+		return "Stick: " .. tostring(DB.stick) .. "   Camera speeds: " .. tostring(GetCVar("GamePadCameraYawSpeed")) .. " / " .. tostring(GetCVar("GamePadCameraPitchSpeed"))
+			.. (DB.savedCamera and " (paused)" or "")
 			.. "   Mapped sticks: " .. tostring(MappedSticks() and #MappedSticks() or "none")
 			.. "   ActionButtonUseKeyDown: " .. tostring(GetCVar("ActionButtonUseKeyDown"))
 	end)

@@ -38,7 +38,8 @@ Setting up the wheel is done with the mouse. Using it is all controller.
 | Button | What it does |
 | --- | --- |
 | Wheel button | Open the wheel (press again to close) |
-| Right stick (or left) | Point at a slice |
+| Right stick (or left) | Point at a slice (the camera stays still while you choose) |
+| Left stick | Keeps moving your character, like the game's own radial |
 | D-pad | Pick the slice closest to that direction |
 | A | Use the slice, or open a folder |
 | LB / RB | Previous / next page (folders with more than 8) |
