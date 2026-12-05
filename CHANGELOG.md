@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.1 (2026-12-05)
+## 1.0.2 (2026-12-05)
 
 - Changed: setting the wheel button keeps the settings window open. Your press is read straight from the controller (the menu ignores it), and the bar slot is worked out the way WoW Forever's bar does it. B cancels.
 - Changed: the left stick keeps moving your character while the wheel is open (so you can keep steering an auto-run). While you push the right stick to pick a slice, it doesn't turn the camera; the left stick pauses only during that push.
