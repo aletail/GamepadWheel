@@ -799,12 +799,13 @@ end
 -- Sticks. For an addon, taking stick input (EnableGamePadStick) takes both
 -- sticks: unlike Forever's own radial, the game ignores an addon asking to
 -- pass one stick on. So the wheel reads the stick you choose with straight
--- from the controller, and takes stick input only while that stick is
--- pushed (so it doesn't turn the camera while you aim). The rest of the
--- time the left stick moves you as usual. Forever calls the sticks
--- "Movement" (left) and "Camera" (right).
+-- from the controller, and holds stick input (so a flick never turns the
+-- camera) except while you push the other stick with the choosing stick
+-- centered: then it lets go, and the left stick moves you as usual.
+-- Forever calls the sticks "Movement" (left) and "Camera" (right).
 local CHOOSE_STICK = { Right = "Camera", Left = "Movement" }
-local CAPTURE_AT = 0.2   -- how far the stick is pushed before the wheel takes it
+local OTHER_STICK = { Right = "Movement", Left = "Camera" }
+local PUSHED = 0.01      -- the game reports 0 for a centered stick
 local capturing = false
 
 -- x, y and how far it's pushed (0-1) for a stick by Forever's name.
@@ -867,8 +868,10 @@ wheel:SetScript("OnUpdate", function()
 		GW.Close()
 		return
 	end
-	local x, y, len = StickState(CHOOSE_STICK[DB.stick == "Left" and "Left" or "Right"])
-	Capture((len or 0) > CAPTURE_AT)
+	local mode = DB.stick == "Left" and "Left" or "Right"
+	local x, y, len = StickState(CHOOSE_STICK[mode])
+	local _, _, otherLen = StickState(OTHER_STICK[mode])
+	Capture((len or 0) > PUSHED or (otherLen or 0) <= PUSHED)
 	if x and y and (x * x + y * y) > DEAD * DEAD then
 		local pos = SectorAt(math.deg(math.atan2(x, y)) % 360)
 		if pos and (pos ~= selected or not wHighlight:IsShown()) then GW.Select(pos) end
