@@ -11,9 +11,10 @@ Gamepad Wheel adds to the game's own UI instead of replacing it. It has one fram
 - **Looks like part of the game:** the wheel uses WoW Forever's own radial menu art, layout and sounds (the menu you get from Start), with the game's Xbox / PlayStation button icons.
 - **One button opens the wheel:** a d-pad or face button on any LT/RT layer (for example LT + RT + d-pad Up), or a bumper, stick click or keyboard key.
 - **Stick to choose, A to use, B to go back:** the right stick points at a slice (switchable to the left stick). The d-pad works too, and so does the mouse.
-- **8 slices, plus folders:** a slice can be a folder that opens a second wheel of its own 8 slices, so the things you use most are one flick away and everything else is two.
+- **Up to 5 wheels:** add more wheels in the settings and cycle through them with LB / RB, like the pages of WoW Forever's own radial menu. Each has its own name and 8 slices.
+- **8 slices per wheel, plus folders:** a slice can be a folder that opens a second wheel of its own 8 slices, so the things you use most are one flick away and everything else is two.
 - **Fully customizable:** put an item, toy, mount, pet, profession spell, macro or emote on any slice, or add:
-  - **Smart slices** that pick from your bags each time: *Best food*, *Best drink*, *Mount* (a random favorite from your collection, or the mount in your bags), *Hearthstone* and *Random pet* (a random favorite companion).
+  - **Smart slices** that pick from your bags each time: *Best food*, *Best drink*, *Mount* (a random favorite from your collection, or the mount in your bags), *Hearthstone*, *Random pet* (a random favorite companion) and *Quest items* (your usable quest items: one, A uses it; more, A opens a list of them).
   - **Emotes and chat commands:** `/wave`, `/cheer`, `/s Hello!`, `/e tips their hat`...
   - **Folders.**
 - **Sensible defaults:** Best food, Best drink, Mount, Hearthstone, then folders for Toys, Buffs, Professions and Emotes (with 8 emotes already in it).
@@ -42,7 +43,7 @@ Setting up the wheel is done with the mouse. Using it is all controller.
 | Left stick | Keeps moving your character, like the game's own radial |
 | D-pad | Pick the slice closest to that direction |
 | A | Use the slice, or open a folder |
-| LB / RB | Previous / next page (folders with more than 8) |
+| LB / RB | Previous / next wheel (if you have more than one), or page in a folder with more than 8 |
 | B | Back out of a folder, or close the wheel |
 | Y | Edit: opens the settings page at what you were looking at |
 

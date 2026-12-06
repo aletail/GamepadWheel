@@ -26,6 +26,8 @@ _G.GamepadWheel = GW
 
 local MAX = 8              -- slices per wheel (a stick is accurate to about 8 directions)
 local FOLDER_MAX = 40      -- slices in a folder (5 pages of 8)
+local MAX_WHEELS = 5       -- wheels you can cycle through with the bumpers
+local QUEST_PAGE = "quest" -- the quest items list, when there's more than one
 local DEAD = 0.5           -- stick dead zone
 local ICON = "Interface\\Icons\\"
 local FOLDER_ICON = ICON .. "INV_Misc_Bag_08"
@@ -164,8 +166,31 @@ local SMART = {
 	mount  = { label = "Mount",       icon = ICON .. "Ability_Mount_RidingHorse", none = "No mount found (in your bags or mount collection)." },
 	hearth = { label = "Hearthstone", icon = ICON .. "INV_Misc_Rune_01",          none = "No Hearthstone in your bags." },
 	pet    = { label = "Random pet",  icon = ICON .. "INV_Box_PetCarrier_01",     none = "No pets in your collection." },
+	quest  = { label = "Quest items", icon = ICON .. "INV_Misc_Note_02",          none = "No usable quest items in your bags." },
 }
-local SMART_ORDER = { "food", "drink", "mount", "hearth", "pet" }
+local SMART_ORDER = { "food", "drink", "mount", "hearth", "pet", "quest" }
+
+-- Quest items: usable items from quests in your bags (the ones you have to
+-- use on something). The "Quest items" smart slice: one item, A uses it;
+-- more than one, A opens a list of them.
+local QUEST_CLASS = (Enum and Enum.ItemClass and Enum.ItemClass.Questitem) or 12
+
+local function QuestItems()
+	local out, seen = {}, {}
+	EachBagItem(function(id)
+		if seen[id] then return end
+		seen[id] = true
+		local _, _, _, _, _, classID = GetInstant(id)
+		if classID == QUEST_CLASS and GetItemSpellF(id) then out[#out + 1] = id end
+	end)
+	return out
+end
+
+local function QuestSlices()
+	local out = {}
+	for i, id in ipairs(QuestItems()) do out[i] = { kind = "item", id = id } end
+	return out
+end
 
 -- Companion pets (WoW Forever's pet collection, C_PetJournal).
 local function PetInfo(guid)
@@ -203,6 +228,20 @@ local PRESET = {
 		Cmd("/dance", "Dance"), Cmd("/laugh", "Laugh"), Cmd("/salute", "Salute"), Cmd("/sit", "Sit"),
 	} },
 }
+
+---------------------------------------------------------------------------
+-- Wheels. You can have up to MAX_WHEELS; the bumpers cycle through them on
+-- the main wheel (like the pages of Forever's own radial). Each has a name
+-- and 8 slots. Stored per character in CDB.wheels.
+---------------------------------------------------------------------------
+local function Wheels() return CDB.wheels end
+local function WheelCount() return CDB and CDB.wheels and #CDB.wheels or 0 end
+-- The slots of wheel w (the main wheel's 8 slots, folders inside).
+local function Root(w)
+	local wh = CDB.wheels[w or 1] or CDB.wheels[1]
+	return wh.slices
+end
+GW.Root, GW.Wheels, GW.MAX_WHEELS = Root, Wheels, MAX_WHEELS
 
 ---------------------------------------------------------------------------
 -- What a slice does right now: its secure attributes, icon and name.
@@ -283,7 +322,24 @@ Resolve = function(s)
 		elseif s.smart == "drink" then id = BestConsumable(DRINK)
 		elseif s.smart == "hearth" then id = ItemCount(HEARTHSTONE) > 0 and HEARTHSTONE or nil
 		end
-		if s.smart == "pet" then
+		if s.smart == "quest" then
+			local items = QuestItems()
+			r.quest = true
+			if #items == 0 then
+				r.missing = def.none
+			elseif #items == 1 then
+				local qid = items[1]
+				r.name = ItemName(qid) or r.name
+				r.icon = ItemIcon(qid) or r.icon
+				r.count = ItemCount(qid)
+				r.sub = "Quest item"
+				r.attrs = { type = "item", item = "item:" .. qid }
+			else
+				r.folder = true
+				r.icon = ItemIcon(items[1]) or r.icon
+				r.sub = #items .. " quest items"
+			end
+		elseif s.smart == "pet" then
 			if OwnsPets() then
 				r.sub = "Random favorite"
 				r.attrs = { type = "macro", macrotext = "/run C_PetJournal.SummonRandomPet(C_PetJournal.HasFavoritePets())" }
@@ -435,6 +491,7 @@ wEdit:SetText("Edit")
 local navOwner = CreateFrame("Frame")
 local page          -- nil = main wheel, or the index of the folder that's open
 local folderPage, pageCount = 1, 1   -- pages of 8 inside a folder
+local curWheel = 1  -- which wheel is showing (the bumpers cycle them on the main wheel)
 local shown = {}    -- [position 1-8] = { index = i, slice = s, r = resolved } (nil = empty)
 local selected = 1
 local lastRootPos   -- where you were on the main wheel before opening a folder
@@ -499,11 +556,12 @@ for i = 1, MAX do
 end
 
 local function CurrentList()
+	if page == QUEST_PAGE then return QuestSlices() end
 	if page then
-		local f = CDB.slices[page]
+		local f = Root(curWheel)[page]
 		return f and f.slices or {}
 	end
-	return CDB.slices
+	return Root(curWheel)
 end
 
 local function AngleOf(pos)
@@ -570,8 +628,9 @@ local function LayoutPages()
 		if paging and i <= pageCount then
 			d:ClearAllPoints()
 			d:SetPoint("TOPLEFT", wHeader, "BOTTOM", -w / 2 + (i - 1) * 20, -24)
-			if not Atlas(d, "gamepad-radialgamemenu-cursorbg-" .. (i == folderPage and "neutral" or "inactive")) then
-				d:SetColorTexture(1, 0.82, 0, i == folderPage and 1 or 0.3)
+			local active = page and folderPage or curWheel
+			if not Atlas(d, "gamepad-radialgamemenu-cursorbg-" .. (i == active and "neutral" or "inactive")) then
+				d:SetColorTexture(1, 0.82, 0, i == active and 1 or 0.3)
 			end
 			d:Show()
 		else
@@ -586,7 +645,13 @@ end
 
 function GW.Layout()
 	if InCombatLockdown() or not CDB then return end
+	if curWheel > WheelCount() then curWheel = 1 end
 	local list = CurrentList()
+	if page == QUEST_PAGE and #list < 2 then
+		-- Down to one (or none) while the list was open: back to the wheel.
+		page, selected, folderPage = nil, lastRootPos or 1, 1
+		list = CurrentList()
+	end
 	wipe(shown)
 	if page then
 		-- Folders: their slices fill the wheel in order, 8 per page.
@@ -600,8 +665,8 @@ function GW.Layout()
 			shown[k - (folderPage - 1) * MAX] = all[k]
 		end
 	else
-		-- Main wheel: slot n is position n.
-		pageCount = 1
+		-- Main wheel: slot n is position n. The page dots are your wheels.
+		pageCount = WheelCount()
 		for i = 1, MAX do
 			if list[i] then shown[i] = { index = i, slice = list[i] } end
 		end
@@ -639,7 +704,15 @@ function GW.Layout()
 		end
 	end
 	for _, pr in ipairs({ promptLB, promptRB, promptA, promptB, promptY }) do pr:Refresh() end
-	wHeader:SetText(page and (CDB.slices[page] and CDB.slices[page].name or "Folder") or "Gamepad Wheel")
+	local title
+	if page == QUEST_PAGE then
+		title = "Quest items"
+	elseif page then
+		title = Root(curWheel)[page] and Root(curWheel)[page].name or "Folder"
+	else
+		title = WheelCount() > 1 and (CDB.wheels[curWheel].name or ("Wheel " .. curWheel)) or "Gamepad Wheel"
+	end
+	wHeader:SetText(title)
 	wBack:SetText(page and "Back" or "Close")
 	LayoutPages()
 	GW.BindPages()
@@ -700,8 +773,14 @@ end
 
 function GW.FlipPage(dir)
 	if InCombatLockdown() or pageCount <= 1 then return end
-	folderPage = ((folderPage - 1 + dir) % pageCount) + 1
-	selected = 1
+	if page then
+		folderPage = ((folderPage - 1 + dir) % pageCount) + 1
+		selected = 1
+	else
+		curWheel = ((curWheel - 1 + dir) % pageCount) + 1
+		CDB.lastWheel = curWheel
+		lastRootPos = nil
+	end
 	Sound("GAMEPAD_RADIAL_MENU_TAB_OVER")
 	GW.Layout()
 end
@@ -713,6 +792,7 @@ function GW.Open()
 	GW.Step("open wheel")
 	if not CDB then return end
 	if InCombatLockdown() then Print("The wheel works out of combat only."); return end
+	curWheel = math.min(CDB.lastWheel or 1, math.max(1, WheelCount()))
 	page, selected, folderPage = nil, lastRootPos or 1, 1
 	wheel:Show()
 	Sound("GAMEPAD_RADIAL_MENU_OPEN")
@@ -738,7 +818,9 @@ end
 function GW.EditFromWheel()
 	if InCombatLockdown() then return end
 	local folder, pg = page, folderPage
+	if folder == QUEST_PAGE then folder = nil end  -- quest items fill themselves: edit the wheel
 	GW.Close()
+	GW.editWheel = curWheel
 	GW.editFolder, GW.editPage = folder, folder and pg or 1
 	C_Timer.After(0, function() if GW.OpenSettings then GW.OpenSettings() end end)
 end
@@ -772,7 +854,8 @@ function GW.SliceUsed(pos)
 	local e = pos and shown[pos]
 	if not e or not e.r then return end
 	if e.r.folder then
-		C_Timer.After(0, function() GW.OpenFolder(e.index) end)
+		local target = e.r.quest and QUEST_PAGE or e.index
+		C_Timer.After(0, function() GW.OpenFolder(target) end)
 	elseif e.r.missing then
 		Print(e.r.missing)
 	else
@@ -1358,11 +1441,12 @@ end
 
 function GW.ResetLayout()
 	if InCombatLockdown() then Print("Can't change the wheel in combat."); return end
-	CDB.slices = DeepCopy(PRESET)
+	local w = GW.editWheel or 1
+	CDB.wheels[w].slices = (w == 1) and DeepCopy(PRESET) or {}
 	GW.editFolder, GW.editPage = nil, 1
 	if wheel:IsShown() then GW.Close() end
 	RefreshPanel()
-	Print("The wheel is back to the default slices.")
+	Print((w == 1) and "The wheel is back to the default slices." or "The wheel is cleared.")
 end
 
 ---------------------------------------------------------------------------
@@ -1679,8 +1763,9 @@ end
 -- yours to change.
 function GW.AutoFill()
 	if not CDB or InCombatLockdown() then return end
+	for w = 1, WheelCount() do
 	for i = 1, MAX do
-		local f = CDB.slices[i]
+		local f = Root(w)[i]
 		if f and f.kind == "folder" and not f.filled then
 			-- Folders from the first test builds, before smart folders.
 			if f.autofill == nil and CountSlices(f.slices) == 0 then
@@ -1690,6 +1775,7 @@ function GW.AutoFill()
 				if CountSlices(f.slices) > 0 or Fill(f, f.autofill, MAX) > 0 then f.filled = true end
 			end
 		end
+	end
 	end
 	RefreshPanel()
 end
@@ -1701,18 +1787,62 @@ end
 GW.editFolder = nil  -- nil = editing the main wheel, or a folder's index
 GW.editPage = 1
 
+GW.editWheel = 1    -- which wheel the settings page edits
+
+local function EditRoot()
+	if not CDB.wheels[GW.editWheel or 1] then GW.editWheel = 1 end
+	return Root(GW.editWheel)
+end
+GW.EditRoot = EditRoot
+
 local function EditList()
 	if GW.editFolder then
-		local f = CDB.slices[GW.editFolder]
+		local f = EditRoot()[GW.editFolder]
 		if f and f.kind == "folder" then
 			f.slices = f.slices or {}
 			return f.slices
 		end
 		GW.editFolder = nil
 	end
-	return CDB.slices
+	return EditRoot()
 end
 GW.EditList = EditList
+
+-- Wheels: switch, add, rename, delete (from the settings page).
+function GW.SelectEditWheel(dir)
+	local n = WheelCount()
+	GW.editWheel = (((GW.editWheel or 1) - 1 + dir) % n) + 1
+	GW.editFolder, GW.editPage = nil, 1
+	RefreshPanel()
+end
+
+function GW.AddWheel(name)
+	if InCombatLockdown() then Print("Can't change the wheel in combat."); return end
+	if WheelCount() >= MAX_WHEELS then Print("You can have up to " .. MAX_WHEELS .. " wheels.") return end
+	name = (name or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if name == "" then name = "Wheel " .. (WheelCount() + 1) end
+	CDB.wheels[#CDB.wheels + 1] = { name = name, slices = {} }
+	GW.editWheel, GW.editFolder, GW.editPage = #CDB.wheels, nil, 1
+	RefreshPanel()
+end
+
+function GW.RenameWheel(name)
+	name = (name or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if name == "" then return end
+	CDB.wheels[GW.editWheel or 1].name = name
+	RefreshPanel()
+end
+
+function GW.DeleteWheel()
+	if InCombatLockdown() then Print("Can't change the wheel in combat."); return end
+	if WheelCount() <= 1 then Print("You need at least one wheel.") return end
+	table.remove(CDB.wheels, GW.editWheel or 1)
+	GW.editWheel = math.min(GW.editWheel or 1, WheelCount())
+	GW.editFolder, GW.editPage = nil, 1
+	if (CDB.lastWheel or 1) > WheelCount() then CDB.lastWheel = 1 end
+	if wheel:IsShown() then GW.Close() end
+	RefreshPanel()
+end
 
 function GW.EditLimit()
 	EditList()
@@ -1850,7 +1980,7 @@ end
 -- Fill a folder (slot i on the main wheel) from a source.
 function GW.FillFolder(i, kind)
 	if InCombatLockdown() then Print("Can't change the wheel in combat."); return end
-	local f = CDB.slices[i]
+	local f = EditRoot()[i]
 	if not (f and f.kind == "folder") then return end
 	local n = Fill(f, kind, FOLDER_MAX)
 	f.filled = true
@@ -1967,7 +2097,11 @@ ev:SetScript("OnEvent", function(_, event, arg1, arg2)
 		DB, CDB = GamepadWheelDB, GamepadWheelCharDB
 		for k, v in pairs(DEFAULTS) do if DB[k] == nil then DB[k] = v end end
 		for k, v in pairs(CHAR_DEFAULTS) do if CDB[k] == nil then CDB[k] = v end end
-		if CDB.slices == nil then CDB.slices = DeepCopy(PRESET) end
+		-- Wheels. Before multiple wheels, the one wheel lived in CDB.slices.
+		if not CDB.wheels then
+			CDB.wheels = { { name = "Wheel 1", slices = CDB.slices or DeepCopy(PRESET) } }
+			CDB.slices = nil
+		end
 		GW.ReleaseCamera()  -- in case the game closed with the wheel open
 		GW.DB, GW.CDB = DB, CDB
 		ev:UnregisterEvent("ADDON_LOADED")
@@ -2062,10 +2196,15 @@ local function ShowDebug()
 	end
 	Add(function() return "Food buff name: " .. tostring(FOOD) .. "   Drink buff name: " .. tostring(DRINK)
 		.. "   Mount journal: " .. tostring(HasJournalMounts()) .. "   Bag mount: " .. tostring(BagMount()) end)
+	Add(function()
+		local names = {}
+		for w, wh in ipairs(CDB.wheels) do names[#names + 1] = w .. "=" .. tostring(wh.name) .. "(" .. CountSlices(wh.slices) .. ")" end
+		return "Wheels: " .. table.concat(names, ", ") .. "   last used: " .. tostring(CDB.lastWheel or 1)
+	end)
 	for i = 1, MAX do
 		Add(function()
-			local s = CDB.slices[i]
-			local line = "Slice " .. i .. ": " .. (s and (s.kind .. " " .. tostring(s.smart or s.name or s.id or s.text)) or "empty")
+			local s = Root(CDB.lastWheel or 1)[i]
+			local line = "Slice " .. i .. ": " .. (s and (s.kind .. " " .. tostring(s.smart or s.name or s.id or s.guid or s.text)) or "empty")
 			if s and s.kind == "folder" then
 				local parts = {}
 				for j = 1, FOLDER_MAX do

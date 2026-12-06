@@ -88,6 +88,20 @@ TextPopup("GAMEPADWHEEL_FOLDER",
 	"Folder name:",
 	function(slot, text) GW.SetFolder(slot, text) end)
 
+TextPopup("GAMEPADWHEEL_ADDWHEEL",
+	"Name for the new wheel:",
+	function(_, text) GW.AddWheel(text) end)
+TextPopup("GAMEPADWHEEL_RENAMEWHEEL",
+	"Wheel name:",
+	function(_, text) GW.RenameWheel(text) end)
+StaticPopupDialogs["GAMEPADWHEEL_DELETEWHEEL"] = {
+	text = "Delete the wheel \"%s\" and everything on it?",
+	button1 = DELETE or "Delete",
+	button2 = CANCEL or "Cancel",
+	OnAccept = function() GW.DeleteWheel() end,
+	timeout = 0, whileDead = true, hideOnEscape = true,
+}
+
 local function ShowTextPopup(key, slot, text)
 	local d = StaticPopup_Show(key, nil, nil, { slot = slot, text = text })
 	if d then
@@ -268,7 +282,7 @@ local function OpenPicker(slot, kind)
 	elseif slot then
 		where = "Choose for slot " .. slot
 	else
-		local f = GW.editFolder and GW.CDB.slices[GW.editFolder]
+		local f = GW.editFolder and GW.EditRoot()[GW.editFolder]
 		where = "Add to " .. (f and (f.name or "folder") or "main wheel")
 	end
 	picker.title:SetText(where)
@@ -411,6 +425,58 @@ local function BuildSettings()
 		y = y - 36
 	end
 
+	-- Wheels: which one you're editing (the bumpers cycle them on the wheel)
+	do
+		local wl = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+		wl:SetPoint("TOPLEFT", 20, y - 6)
+		wl:SetText("Wheels:")
+		local prevW = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+		prevW:SetSize(30, 22)
+		prevW:SetPoint("TOPLEFT", 140, y - 2)
+		prevW:SetText("<")
+		prevW:SetScript("OnClick", function() chooser:Hide(); picker:Hide(); GW.SelectEditWheel(-1) end)
+		local wname = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+		wname:SetPoint("LEFT", prevW, "RIGHT", 6, 0)
+		wname:SetWidth(150)
+		wname:SetWordWrap(false)
+		local nextW = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+		nextW:SetSize(30, 22)
+		nextW:SetPoint("LEFT", wname, "RIGHT", 6, 0)
+		nextW:SetText(">")
+		nextW:SetScript("OnClick", function() chooser:Hide(); picker:Hide(); GW.SelectEditWheel(1) end)
+		local addW = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+		addW:SetSize(60, 22)
+		addW:SetPoint("LEFT", nextW, "RIGHT", 10, 0)
+		addW:SetText("Add")
+		addW:SetScript("OnClick", function()
+			ShowTextPopup("GAMEPADWHEEL_ADDWHEEL", nil, "Wheel " .. (#GW.Wheels() + 1))
+		end)
+		local renW = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+		renW:SetSize(70, 22)
+		renW:SetPoint("LEFT", addW, "RIGHT", 4, 0)
+		renW:SetText("Rename")
+		renW:SetScript("OnClick", function()
+			ShowTextPopup("GAMEPADWHEEL_RENAMEWHEEL", nil, GW.Wheels()[GW.editWheel or 1].name)
+		end)
+		local delW = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+		delW:SetSize(64, 22)
+		delW:SetPoint("LEFT", renW, "RIGHT", 4, 0)
+		delW:SetText("Delete")
+		delW:SetScript("OnClick", function()
+			StaticPopup_Show("GAMEPADWHEEL_DELETEWHEEL", GW.Wheels()[GW.editWheel or 1].name)
+		end)
+		refreshers[#refreshers + 1] = function()
+			local ws = GW.Wheels()
+			local w = GW.editWheel or 1
+			wname:SetText((ws[w] and ws[w].name or "?") .. "  |cff808080(" .. w .. "/" .. #ws .. ")|r")
+			prevW:SetEnabled(#ws > 1)
+			nextW:SetEnabled(#ws > 1)
+			addW:SetEnabled(#ws < GW.MAX_WHEELS)
+			delW:SetEnabled(#ws > 1)
+		end
+		y = y - 32
+	end
+
 	-- Header: main wheel or folder (with pages, Back and Add)
 	local header = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
 	header:SetPoint("TOPLEFT", 16, y - 4)
@@ -445,10 +511,10 @@ local function BuildSettings()
 	add:SetScript("OnClick", function() OpenPicker(nil) end)
 
 	refreshers[#refreshers + 1] = function()
-		local f = GW.editFolder and GW.CDB.slices[GW.editFolder]
+		local f = GW.editFolder and GW.EditRoot()[GW.editFolder]
 		local pages = GW.EditPages()
 		if (GW.editPage or 1) > pages then GW.editPage = pages end
-		header:SetText(f and ("Folder: " .. (f.name or "Folder")) or "Main wheel (1 is at the top, then clockwise)")
+		header:SetText(f and ("Folder: " .. (f.name or "Folder")) or "Slots (1 is at the top, then clockwise)")
 		local inFolder = f and true or false
 		back:SetShown(inFolder)
 		prev:SetShown(inFolder)
@@ -554,7 +620,7 @@ local function BuildSettings()
 	help:SetJustifyH("LEFT")
 	help:SetText("Click a slot's icon to pick from your profession spells, bag items, toys, mounts, pets, macros "
 		.. "or emotes. Click a folder's icon to edit it; folders hold up to 40 (pages of 8, flipped with the bumpers). "
-		.. "Set... has smart slices, emotes and folders. Empty slots on the main wheel stay empty, like the game's own menu.")
+		.. "Set... has smart slices (including Quest items), emotes and folders. Add more wheels above; the bumpers cycle them.")
 	y = y - 44
 
 	local resetLayout = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")

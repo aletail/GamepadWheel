@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New: more than one wheel. Add up to 5 wheels in the settings (each with its own name and slices) and cycle through them with LB / RB, like the pages of WoW Forever's own radial menu. The wheel opens on the one you used last. Your current wheel becomes Wheel 1.
+- New: *Quest items* smart slice, for any slot: your usable quest items. One item: A uses it. More than one: A opens a list of them. None: the slice is greyed.
 - New: Y on the wheel opens the settings page at what you were looking at (the main wheel, or the open folder), to add, remove or change entries.
 - Fixed: the Professions list (and the self-filling Professions folder) came up empty in WoW Forever. It now reads your professions the way the game lists them, so Cooking, First Aid, Fishing, Smelting, Disenchant, tracking and so on show up.
 - New: pets. A Pets list in the picker (your collected pets, favorites first, plus companion pet items in your bags), a *Random pet* smart slice, "Fill with pets" for folders, and pets can be dragged from the pet collection.
