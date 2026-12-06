@@ -419,13 +419,18 @@ wSub:SetPoint("TOP", wName, "BOTTOM", 0, -3)
 wSub:SetWidth(320)
 local promptA = Prompt(wheel, "PAD1")
 local promptB = Prompt(wheel, "PAD2")
+local promptY = Prompt(wheel, "PAD4")
+local wEdit = wheel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 local wUse = wheel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 local wBack = wheel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-promptA:SetPoint("TOP", wFooter, "CENTER", -70, -14)
+promptA:SetPoint("TOP", wFooter, "CENTER", -110, -14)
 wUse:SetPoint("LEFT", promptA, "RIGHT", 4, 0)
 wUse:SetText("Use")
-promptB:SetPoint("TOP", wFooter, "CENTER", 30, -14)
+promptB:SetPoint("TOP", wFooter, "CENTER", -20, -14)
 wBack:SetPoint("LEFT", promptB, "RIGHT", 4, 0)
+promptY:SetPoint("TOP", wFooter, "CENTER", 70, -14)
+wEdit:SetPoint("LEFT", promptY, "RIGHT", 4, 0)
+wEdit:SetText("Edit")
 
 local navOwner = CreateFrame("Frame")
 local page          -- nil = main wheel, or the index of the folder that's open
@@ -633,7 +638,7 @@ function GW.Layout()
 			b:Hide()
 		end
 	end
-	for _, pr in ipairs({ promptLB, promptRB, promptA, promptB }) do pr:Refresh() end
+	for _, pr in ipairs({ promptLB, promptRB, promptA, promptB, promptY }) do pr:Refresh() end
 	wHeader:SetText(page and (CDB.slices[page] and CDB.slices[page].name or "Folder") or "Gamepad Wheel")
 	wBack:SetText(page and "Back" or "Close")
 	LayoutPages()
@@ -654,6 +659,7 @@ local nav = CreateFrame("Button", "GamepadWheelNav", UIParent)
 nav:RegisterForClicks("AnyDown")
 nav:SetScript("OnClick", function(_, button)
 	if button == "Back" then GW.Back(); return end
+	if button == "Edit" then GW.EditFromWheel(); return end
 	if button == "PrevPage" then GW.FlipPage(-1); return end
 	if button == "NextPage" then GW.FlipPage(1); return end
 	local pos = DIR[button] and Nearest(DIR[button])
@@ -672,6 +678,7 @@ local function BindNav()
 	SetOverrideBindingClick(navOwner, true, "PADDDOWN", "GamepadWheelNav", "Down")
 	SetOverrideBindingClick(navOwner, true, "PADDLEFT", "GamepadWheelNav", "Left")
 	SetOverrideBindingClick(navOwner, true, "PAD2", "GamepadWheelNav", "Back")
+	SetOverrideBindingClick(navOwner, true, "PAD4", "GamepadWheelNav", "Edit")
 	SetOverrideBindingClick(navOwner, true, "ESCAPE", "GamepadWheelNav", "Back")
 end
 
@@ -724,6 +731,16 @@ function GW.Close()
 		Sound("GAMEPAD_RADIAL_MENU_CLOSE")
 		wheel:Hide()
 	end
+end
+
+-- Y on the wheel: close it and open the settings page at what you were
+-- looking at (the main wheel, or the open folder and its page).
+function GW.EditFromWheel()
+	if InCombatLockdown() then return end
+	local folder, pg = page, folderPage
+	GW.Close()
+	GW.editFolder, GW.editPage = folder, folder and pg or 1
+	C_Timer.After(0, function() if GW.OpenSettings then GW.OpenSettings() end end)
 end
 
 function GW.Toggle()
@@ -1428,12 +1445,62 @@ SOURCES.spells = function()
 	return list
 end
 
+-- Your professions as the game lists them (GetProfessions): name, plus the
+-- spellbook slots of their spells.
+local function Professions()
+	local list = {}
+	pcall(function()
+		if not (GetProfessions and GetProfessionInfo) then return end
+		local p = { GetProfessions() }
+		for k = 1, 6 do
+			if p[k] then
+				local name, icon, _, _, numSpells, offset = GetProfessionInfo(p[k])
+				if name then list[#list + 1] = { name = name, icon = icon, numSpells = numSpells or 0, offset = offset or 0 } end
+			end
+		end
+	end)
+	return list
+end
+GW.Professions = Professions
+
+-- The spell in a spellbook slot (skipping passives), or nil.
+local function SpellAtSlot(slot)
+	local id
+	pcall(function()
+		if C_SpellBook and C_SpellBook.GetSpellBookItemInfo then
+			local bank = (Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player) or 0
+			local SPELL = (Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.Spell) or 1
+			local info = C_SpellBook.GetSpellBookItemInfo(slot, bank)
+			if info and info.itemType == SPELL and not info.isPassive then id = info.spellID end
+		elseif GetSpellBookItemInfo then
+			local kind, sid = GetSpellBookItemInfo(slot, BOOKTYPE_PROFESSION or "professions")
+			if kind == "SPELL" then id = sid end
+		end
+	end)
+	if id and IsPassiveSpell and IsPassiveSpell(id) then return nil end
+	return id
+end
+
 SOURCES.professions = function()
-	local out = {}
+	local out, byName = {}, {}
+	local function Add(id, sub)
+		local name = id and SpellName(id)
+		if not name or byName[name] then return end
+		byName[name] = true
+		out[#out + 1] = { name = name, icon = SpellIcon(id), sub = sub, slice = { kind = "spell", id = id } }
+	end
+	-- 1. The game's own profession list (cooking, first aid, fishing,
+	--    smelting, disenchant, tracking...).
+	local profNamesNow = {}
+	for _, prof in ipairs(Professions()) do
+		profNamesNow[prof.name] = true
+		for i = 1, prof.numSpells do Add(SpellAtSlot(prof.offset + i), prof.name) end
+	end
+	-- 2. Spellbook spells named like a profession or in a Professions tab.
 	for _, e in ipairs(SpellbookSpells()) do
 		local tab = e.sub and tostring(e.sub)
-		if IsProfessionName(e.name) or tab == (TRADE_SKILLS or "Professions") or tab == "Professions" then
-			out[#out + 1] = e
+		if IsProfessionName(e.name) or profNamesNow[e.name] or tab == (TRADE_SKILLS or "Professions") or tab == "Professions" then
+			Add(e.slice.id, e.sub)
 		end
 	end
 	table.sort(out, ByName)
@@ -2010,6 +2077,18 @@ local function ShowDebug()
 			return line
 		end)
 	end
+	Add(function()
+		local parts = {}
+		for _, prof in ipairs(Professions()) do
+			parts[#parts + 1] = prof.name .. " (" .. prof.numSpells .. " spells at " .. prof.offset .. ")"
+		end
+		local found = {}
+		for _, e in ipairs(GW.Source("professions")) do found[#found + 1] = e.name end
+		local book = SpellbookSpells()
+		return "Professions: " .. (#parts > 0 and table.concat(parts, ", ") or "none listed")
+			.. " | found: " .. (#found > 0 and table.concat(found, ", ") or "nothing")
+			.. " | spellbook spells: " .. #book
+	end)
 	Add(function() return "Triggers held now: " .. tostring(HeldLayer()) end)
 	Add(function() return "Blocked actions: " .. (#blockedLog > 0 and table.concat(blockedLog, " || ") or "none") end)
 

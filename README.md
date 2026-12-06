@@ -44,6 +44,7 @@ Setting up the wheel is done with the mouse. Using it is all controller.
 | A | Use the slice, or open a folder |
 | LB / RB | Previous / next page (folders with more than 8) |
 | B | Back out of a folder, or close the wheel |
+| Y | Edit: opens the settings page at what you were looking at |
 
 The wheel works **out of combat only**, and closes when combat starts.
 

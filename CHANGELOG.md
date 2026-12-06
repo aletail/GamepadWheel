@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New: Y on the wheel opens the settings page at what you were looking at (the main wheel, or the open folder), to add, remove or change entries.
+- Fixed: the Professions list (and the self-filling Professions folder) came up empty in WoW Forever. It now reads your professions the way the game lists them, so Cooking, First Aid, Fishing, Smelting, Disenchant, tracking and so on show up.
 - New: pets. A Pets list in the picker (your collected pets, favorites first, plus companion pet items in your bags), a *Random pet* smart slice, "Fill with pets" for folders, and pets can be dragged from the pet collection.
 - Changed: the picker no longer has a Spells list (too long to be useful on a wheel). Profession spells are still there, and spells can still be dragged onto a slot.
 
