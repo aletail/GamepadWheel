@@ -4,7 +4,7 @@ A radial wheel for **WoW Forever**'s gamepad UI, for everything that shouldn't t
 
 > **Disclaimer:** Gamepad Wheel was coded by Claude, an AI that has never eaten a Tough Jerky, ridden a horse, or waved at anyone. All bugs are lovingly AI-generated; all fixes were earned in Goldshire.
 
-Gamepad Wheel adds to the game's own UI instead of replacing it. It has one frame (the wheel), and its settings live in the game's Options window.
+Gamepad Wheel adds to the game's own UI instead of replacing it. It has the wheel and an editor window.
 
 ## Features
 
@@ -20,8 +20,8 @@ Gamepad Wheel adds to the game's own UI instead of replacing it. It has one fram
 - **Sensible defaults:** Best food, Best drink, Mount, Hearthstone, then folders for Toys, Buffs, Professions and Emotes (with 8 emotes already in it).
 - **Smart folders:** Toys and Professions fill themselves with up to 8 of your toys and profession spells the first time there's something to add. After that they're yours to change.
 - **Pages:** a folder holds up to 40 slices, in pages of 8. Flip pages with the bumpers (or the mouse wheel).
-- **Set up without leaving the settings page:** click a slot's icon to pick from lists of your profession spells, bag items, toys, mounts, pets, macros and emotes (with search). Dragging from your bags or collections works too.
-- **Minimap addon menu entry** and a settings page under **Options → AddOns → Gamepad Wheel**.
+- **Set up without leaving the editor:** click a slot's icon to pick from lists of your profession spells, bag items, toys, mounts, pets, macros and emotes (with search). Dragging from your bags or collections works too.
+- **Its own editor window:** open it with `/gwheel`, from the minimap addon menu, with Y on the wheel, or from **Options → AddOns → Gamepad Wheel**.
 
 ## Install
 
@@ -29,7 +29,7 @@ Gamepad Wheel adds to the game's own UI instead of replacing it. It has one fram
    `World of Warcraft\_forever_\Interface\AddOns\`
 2. Make sure the folder is called `GamepadWheel` and contains `GamepadWheel.toc`.
 3. Turn on the gamepad UI and log in.
-4. Type `/gwheel`, click **Wheel button**, and press the button you want (hold LT and/or RT to use that layer; B cancels). The settings window stays open.
+4. Type `/gwheel`, click **Wheel button**, and press the button you want (hold LT and/or RT to use that layer; B cancels). The editor stays open.
 5. Change any slot: click its icon to pick from a list, or use **Set...** for smart slices, emotes and folders. Click a folder's icon to edit what's inside.
 
 Setting up the wheel is done with the mouse. Using it is all controller.
@@ -45,7 +45,7 @@ Setting up the wheel is done with the mouse. Using it is all controller.
 | A | Use the slice, or open a folder |
 | LB / RB | Previous / next wheel (if you have more than one), or page in a folder with more than 8 |
 | B | Back out of a folder, or close the wheel |
-| Y | Edit: opens the settings page at what you were looking at |
+| Y | Edit: opens the editor at what you were looking at |
 
 The wheel works **out of combat only**, and closes when combat starts.
 

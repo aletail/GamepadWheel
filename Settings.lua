@@ -287,8 +287,9 @@ local function OpenPicker(slot, kind)
 	end
 	picker.title:SetText(where)
 	picker:ClearAllPoints()
-	if SettingsPanel and SettingsPanel:IsShown() then
-		picker:SetPoint("TOPLEFT", SettingsPanel, "TOPRIGHT", 4, -40)
+	local host = GW.editorWindow
+	if host and host:IsShown() then
+		picker:SetPoint("TOPLEFT", host, "TOPRIGHT", 4, -40)
 		if picker:GetRight() and UIParent:GetRight() and picker:GetRight() > UIParent:GetRight() then
 			picker:ClearAllPoints()
 			picker:SetPoint("CENTER")
@@ -376,8 +377,43 @@ local function BuildSettings()
 	local DB = GW.DB
 	refreshers = {}
 
-	local panel = CreateFrame("Frame")
-	panel:Hide()
+	-- The editor lives in Gamepad Wheel's own window. Opening Blizzard's
+	-- Options from addon code (Y, /gwheel) runs Blizzard's window manager
+	-- tainted, which can block actions in WoW Forever's gamepad UI; our own
+	-- window is just shown.
+	local win = CreateFrame("Frame", "GamepadWheelEditor", UIParent, "BackdropTemplate")
+	win:SetSize(650, 600)
+	win:SetPoint("CENTER")
+	win:SetFrameStrata("HIGH")  -- below popups (DIALOG) and the picker
+	win:SetToplevel(true)
+	win:SetClampedToScreen(true)
+	win:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+		edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+		tile = true, tileSize = 32, edgeSize = 32, insets = { left = 11, right = 12, top = 12, bottom = 11 } })
+	win:EnableMouse(true)
+	win:SetMovable(true)
+	win:RegisterForDrag("LeftButton")
+	win:SetScript("OnDragStart", win.StartMoving)
+	win:SetScript("OnDragStop", win.StopMovingOrSizing)
+	win:Hide()
+	local close = CreateFrame("Button", nil, win, "UIPanelCloseButton")
+	close:SetPoint("TOPRIGHT", -4, -4)
+	close:SetScript("OnClick", function() win:Hide() end)
+	-- Escape (or B on the controller) closes it; other keys pass through.
+	win:EnableKeyboard(true)
+	win:SetPropagateKeyboardInput(true)
+	win:SetScript("OnKeyDown", function(self, key)
+		local closeKey = (key == "ESCAPE" or key == "PAD2") and not GW.IsPicking()
+		if not InCombatLockdown() then self:SetPropagateKeyboardInput(not closeKey) end
+		if closeKey then self:Hide() end
+	end)
+	win:RegisterEvent("PLAYER_REGEN_DISABLED")
+	win:SetScript("OnEvent", function(self) self:Hide() end)
+	GW.editorWindow = win
+
+	local panel = CreateFrame("Frame", nil, win)
+	panel:SetPoint("TOPLEFT", 8, -6)
+	panel:SetPoint("BOTTOMRIGHT", -8, 8)
 	panel.name = "Gamepad Wheel"
 	panel:SetScript("OnHide", function() chooser:Hide(); picker:Hide() end)
 
@@ -641,7 +677,23 @@ local function BuildSettings()
 
 	panel:SetScript("OnShow", function() GW.RefreshPanel() end)
 
-	category = Settings.RegisterCanvasLayoutCategory(panel, "Gamepad Wheel")
+	-- Blizzard's Options gets a small page that opens the editor window.
+	local stub = CreateFrame("Frame")
+	stub:Hide()
+	local st = stub:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+	st:SetPoint("TOPLEFT", 16, -16)
+	st:SetText("Gamepad Wheel")
+	local sd = stub:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+	sd:SetPoint("TOPLEFT", st, "BOTTOMLEFT", 0, -10)
+	sd:SetWidth(560)
+	sd:SetJustifyH("LEFT")
+	sd:SetText("Gamepad Wheel has its own editor window. Open it here, with /gwheel, from the minimap addon menu, or with Y while the wheel is open.")
+	local open = CreateFrame("Button", nil, stub, "UIPanelButtonTemplate")
+	open:SetSize(160, 26)
+	open:SetPoint("TOPLEFT", sd, "BOTTOMLEFT", 0, -14)
+	open:SetText("Open editor")
+	open:SetScript("OnClick", function() GW.OpenSettings() end)
+	category = Settings.RegisterCanvasLayoutCategory(stub, "Gamepad Wheel")
 	Settings.RegisterAddOnCategory(category)
 end
 
@@ -650,7 +702,12 @@ GW.RefreshPanel = function()
 end
 
 function GW.OpenSettings()
-	if category then Settings.OpenToCategory(category:GetID()) end
+	local win = GW.editorWindow
+	if not win then return end
+	if InCombatLockdown() then Print("The editor opens out of combat.") return end
+	win:Show()
+	win:Raise()
+	GW.RefreshPanel()
 end
 
 local loader = CreateFrame("Frame")
