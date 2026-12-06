@@ -22,6 +22,7 @@ Gamepad Wheel adds to the game's own UI instead of replacing it. It has the whee
 - **Pages:** a folder holds up to 40 slices, in pages of 8. Flip pages with the bumpers (or the mouse wheel).
 - **Set up without leaving the editor:** click a slot's icon to pick from lists of your profession spells, bag items, toys, mounts, pets, macros and emotes (with search). Dragging from your bags or collections works too.
 - **Its own editor window:** open it with `/gwheel`, from the minimap addon menu, with Y on the wheel, or from **Options → AddOns → Gamepad Wheel**.
+- **Editor works with the controller:** the d-pad moves a gold highlight, A presses it, B goes back, and LB / RB switch the wheel you're editing (or the list, in the picker). The mouse works too.
 
 ## Install
 
@@ -32,7 +33,7 @@ Gamepad Wheel adds to the game's own UI instead of replacing it. It has the whee
 4. Type `/gwheel`, click **Wheel button**, and press the button you want (hold LT and/or RT to use that layer; B cancels). The editor stays open.
 5. Change any slot: click its icon to pick from a list, or use **Set...** for smart slices, emotes and folders. Click a folder's icon to edit what's inside.
 
-Setting up the wheel is done with the mouse. Using it is all controller.
+Setting up the wheel works with the controller or the mouse. Naming a folder or typing an emote needs a keyboard (or the game's on-screen keyboard).
 
 ## Using the wheel
 

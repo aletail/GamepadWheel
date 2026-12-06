@@ -822,7 +822,7 @@ function GW.EditFromWheel()
 	GW.Close()
 	GW.editWheel = curWheel
 	GW.editFolder, GW.editPage = folder, folder and pg or 1
-	C_Timer.After(0, function() if GW.OpenSettings then GW.OpenSettings() end end)
+	C_Timer.After(0, function() if GW.OpenSettings then GW.OpenSettings(true) end end)
 end
 
 function GW.Toggle()
@@ -1416,6 +1416,7 @@ function GW.StartPick()
 end
 
 function GW.IsPicking() return picking ~= nil end
+GW.HeldLayer = HeldLayer
 
 function GW.ClearButton()
 	if InCombatLockdown() then Print("Can't change buttons in combat."); return end

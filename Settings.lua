@@ -1,5 +1,5 @@
--- Gamepad Wheel settings page (Options > AddOns > Gamepad Wheel).
--- Setup is done with the mouse. Everything can be added from inside this
+-- Gamepad Wheel editor window. Works with the controller (d-pad, A, B,
+-- bumpers) or the mouse. Everything can be added from inside this
 -- page with the picker, so no other window needs to be open; dragging from
 -- your spellbook or bags works too.
 
@@ -368,6 +368,282 @@ local function ShowChooser(slot, anchor)
 end
 
 ---------------------------------------------------------------------------
+-- Controller navigation. While the editor is open it takes the d-pad, A, B
+-- and the bumpers (the sticks stay free): the d-pad moves a gold highlight,
+-- A presses what's highlighted, B goes back, LB/RB switch the wheel you're
+-- editing (or the list, in the picker). Blizzard pop-ups and text boxes are
+-- left alone while they're open, and so is anything pressed with a trigger
+-- held (those are your bar's buttons).
+---------------------------------------------------------------------------
+local nav = { rows = {}, r = 1, c = 1, chooserIdx = 1, pickIdx = 1, visible = false }
+GW.nav = nav
+
+local NAV_KEYS = {
+	PADDUP = "up", PADDDOWN = "down", PADDLEFT = "left", PADDRIGHT = "right",
+	PAD1 = "a", PAD2 = "b", ESCAPE = "b",
+	PADLSHOULDER = "lb", PADRSHOULDER = "rb",
+}
+
+local focus = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+focus:SetFrameStrata("TOOLTIP")
+focus:SetBackdrop({ edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 2 })
+focus:SetBackdropBorderColor(1, 0.82, 0, 1)
+focus:EnableMouse(false)
+focus:Hide()
+
+local function NavAdd(...)
+	nav.rows[#nav.rows + 1] = { ... }
+end
+
+local function Usable(w)
+	return w and w:IsVisible() and (not w.IsEnabled or w:IsEnabled())
+end
+
+local function RowHasUsable(row)
+	for _, w in ipairs(row) do if Usable(w) then return true end end
+	return false
+end
+
+local function CenterX(w)
+	local l, r = w:GetLeft(), w:GetRight()
+	return (l and r) and (l + r) / 2 or 0
+end
+
+local function AnyPopup()
+	for i = 1, 4 do
+		local p = _G["StaticPopup" .. i]
+		if type(p) == "table" and p:IsShown() then return true end
+	end
+	return false
+end
+
+local function Mode()
+	if chooser:IsShown() then return "chooser" end
+	if picker:IsShown() then return "picker" end
+	return "editor"
+end
+
+local function ChooserButtons()
+	local list = {}
+	for _, b in ipairs(chooser.buttons) do if b:IsShown() then list[#list + 1] = b end end
+	return list
+end
+
+local function PickRowsShown()
+	local list = {}
+	for _, row in ipairs(pickRows) do if row:IsShown() then list[#list + 1] = row end end
+	return list
+end
+
+-- Keep the editor's highlight on something you can press.
+local function FixEditorFocus()
+	local rows = nav.rows
+	if #rows == 0 then return nil end
+	if nav.r < 1 or nav.r > #rows then nav.r = 1 end
+	if not RowHasUsable(rows[nav.r]) then
+		local found
+		for d = 1, #rows do
+			for _, r in ipairs({ nav.r + d, nav.r - d }) do
+				if not found and rows[r] and RowHasUsable(rows[r]) then found = r end
+			end
+			if found then break end
+		end
+		if not found then return nil end
+		nav.r = found
+	end
+	local row = rows[nav.r]
+	if not Usable(row[nav.c]) then
+		local best, bestD
+		for c, w in ipairs(row) do
+			if Usable(w) then
+				local d = math.abs(c - nav.c)
+				if not bestD or d < bestD then best, bestD = c, d end
+			end
+		end
+		nav.c = best
+	end
+	return row[nav.c]
+end
+
+local function Focused()
+	local m = Mode()
+	if m == "chooser" then
+		local list = ChooserButtons()
+		nav.chooserIdx = math.max(1, math.min(nav.chooserIdx, #list))
+		return list[nav.chooserIdx]
+	elseif m == "picker" then
+		local list = PickRowsShown()
+		if #list == 0 then return nil end
+		nav.pickIdx = math.max(1, math.min(nav.pickIdx, #list))
+		return list[nav.pickIdx]
+	end
+	return FixEditorFocus()
+end
+
+local function UpdateFocus()
+	local win = GW.editorWindow
+	local w = nav.visible and win and win:IsShown() and Focused()
+	if w then
+		focus:ClearAllPoints()
+		focus:SetPoint("TOPLEFT", w, "TOPLEFT", -3, 3)
+		focus:SetPoint("BOTTOMRIGHT", w, "BOTTOMRIGHT", 3, -3)
+		focus:Show()
+	else
+		focus:Hide()
+	end
+end
+GW.UpdateNavFocus = UpdateFocus
+
+local function Press(w)
+	if not w then return end
+	local f = w:GetScript("OnClick")
+	if f then
+		if PlaySound and SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON then
+			PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+		end
+		f(w, "LeftButton")
+	end
+end
+
+local function MoveEditor(dir)
+	local rows = nav.rows
+	local cur = FixEditorFocus()
+	if not cur then return end
+	if dir == "left" or dir == "right" then
+		local step = dir == "left" and -1 or 1
+		local row = rows[nav.r]
+		local c = nav.c + step
+		while row[c] do
+			if Usable(row[c]) then nav.c = c; return end
+			c = c + step
+		end
+		return
+	end
+	local step = dir == "up" and -1 or 1
+	local x = CenterX(cur)
+	local r = nav.r + step
+	while rows[r] do
+		if RowHasUsable(rows[r]) then
+			local best, bestD
+			for c, w in ipairs(rows[r]) do
+				if Usable(w) then
+					local d = math.abs(CenterX(w) - x)
+					if not bestD or d < bestD then best, bestD = c, d end
+				end
+			end
+			nav.r, nav.c = r, best
+			return
+		end
+		r = r + step
+	end
+end
+
+local function MovePicker(dir)
+	local list = PickRowsShown()
+	if dir == "up" then
+		if nav.pickIdx > 1 then
+			nav.pickIdx = nav.pickIdx - 1
+		elseif pickState.offset > 0 then
+			pickState.offset = pickState.offset - 1
+			RefreshPicker()
+		end
+	elseif dir == "down" then
+		if nav.pickIdx < #list then
+			nav.pickIdx = nav.pickIdx + 1
+		elseif pickState.offset + PICK_ROWS < #pickState.filtered then
+			pickState.offset = pickState.offset + 1
+			RefreshPicker()
+		end
+	elseif dir == "left" or dir == "right" then
+		-- A page at a time.
+		local step = dir == "left" and -PICK_ROWS or PICK_ROWS
+		pickState.offset = math.max(0, pickState.offset + step)
+		RefreshPicker()
+	end
+end
+
+local function CycleTab(step)
+	local n = #tabs
+	if n == 0 then return end
+	local cur = 1
+	for i, t in ipairs(tabs) do if t.kind == pickState.kind then cur = i end end
+	local t = tabs[(cur - 1 + step) % n + 1]
+	search:SetText("")
+	LoadKind(t.kind)
+	nav.pickIdx = 1
+end
+
+-- Returns true if the editor used the key.
+local function NavKey(action)
+	local m = Mode()
+	nav.visible = true
+	if m == "chooser" then
+		local list = ChooserButtons()
+		if action == "up" then nav.chooserIdx = math.max(1, nav.chooserIdx - 1)
+		elseif action == "down" then nav.chooserIdx = math.min(#list, nav.chooserIdx + 1)
+		elseif action == "a" then Press(list[nav.chooserIdx])
+		elseif action == "b" then chooser:Hide()
+		end
+	elseif m == "picker" then
+		if action == "a" then Press(Focused())
+		elseif action == "b" then picker:Hide()
+		elseif action == "lb" then CycleTab(-1)
+		elseif action == "rb" then CycleTab(1)
+		else MovePicker(action)
+		end
+	else
+		if action == "a" then Press(FixEditorFocus())
+		elseif action == "b" then GW.editorWindow:Hide()
+		elseif action == "lb" or action == "rb" then
+			if #GW.Wheels() > 1 then
+				chooser:Hide(); picker:Hide()
+				GW.SelectEditWheel(action == "lb" and -1 or 1)
+			end
+		else MoveEditor(action)
+		end
+	end
+	UpdateFocus()
+	return true
+end
+
+-- The window's key handlers. A controller press can arrive both as a key
+-- and as a gamepad button, so repeats within a moment are dropped.
+local held = {}
+local lastKey, lastTime = nil, 0
+local function Propagate(self, on)
+	if not InCombatLockdown() and self.SetPropagateKeyboardInput then self:SetPropagateKeyboardInput(on) end
+end
+
+local function NavDown(self, key)
+	local action = NAV_KEYS[key]
+	if not action or GW.IsPicking() or AnyPopup() or (GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus())
+		or (GW.HeldLayer and GW.HeldLayer()) then
+		Propagate(self, true)
+		return
+	end
+	Propagate(self, false)
+	held[key] = true
+	if key == lastKey and GetTime() - lastTime < 0.08 then return end
+	lastKey, lastTime = key, GetTime()
+	NavKey(action)
+end
+
+local function NavUp(self, key)
+	if held[key] then
+		held[key] = nil
+		Propagate(self, false)
+	else
+		Propagate(self, true)
+	end
+end
+
+-- Chooser/picker opening resets their highlight to the top.
+chooser:HookScript("OnShow", function() nav.chooserIdx = 1; UpdateFocus() end)
+chooser:HookScript("OnHide", function() UpdateFocus() end)
+picker:HookScript("OnShow", function() nav.pickIdx = 1; UpdateFocus() end)
+picker:HookScript("OnHide", function() UpdateFocus() end)
+
+---------------------------------------------------------------------------
 -- The page
 ---------------------------------------------------------------------------
 local category
@@ -376,6 +652,7 @@ local refreshers
 local function BuildSettings()
 	local DB = GW.DB
 	refreshers = {}
+	wipe(nav.rows)
 
 	-- The editor lives in Gamepad Wheel's own window. Opening Blizzard's
 	-- Options from addon code (Y, /gwheel) runs Blizzard's window manager
@@ -399,16 +676,29 @@ local function BuildSettings()
 	local close = CreateFrame("Button", nil, win, "UIPanelCloseButton")
 	close:SetPoint("TOPRIGHT", -4, -4)
 	close:SetScript("OnClick", function() win:Hide() end)
-	-- Escape (or B on the controller) closes it; other keys pass through.
+	-- Controller navigation (see above); Escape or B closes it, other keys
+	-- pass through.
 	win:EnableKeyboard(true)
 	win:SetPropagateKeyboardInput(true)
-	win:SetScript("OnKeyDown", function(self, key)
-		local closeKey = (key == "ESCAPE" or key == "PAD2") and not GW.IsPicking()
-		if not InCombatLockdown() then self:SetPropagateKeyboardInput(not closeKey) end
-		if closeKey then self:Hide() end
-	end)
+	win:SetScript("OnKeyDown", NavDown)
+	win:SetScript("OnKeyUp", NavUp)
+	if win.EnableGamePadButton then
+		win:EnableGamePadButton(true)
+		win:SetScript("OnGamePadButtonDown", NavDown)
+		win:SetScript("OnGamePadButtonUp", NavUp)
+	end
+	win:SetScript("OnHide", function() wipe(held); focus:Hide() end)
 	win:RegisterEvent("PLAYER_REGEN_DISABLED")
 	win:SetScript("OnEvent", function(self) self:Hide() end)
+
+	local hint = win:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+	hint:SetPoint("BOTTOMRIGHT", -20, 16)
+	hint:SetJustifyH("RIGHT")
+	local function HintText()
+		local function K(k) return GetBindingText(k) end
+		hint:SetText(K("PADDUP") .. K("PADDDOWN") .. " move   " .. K("PAD1") .. " select   " .. K("PAD2") .. " back   "
+			.. K("PADLSHOULDER") .. K("PADRSHOULDER") .. " wheel / list")
+	end
 	GW.editorWindow = win
 
 	local panel = CreateFrame("Frame", nil, win)
@@ -443,6 +733,7 @@ local function BuildSettings()
 		refreshers[#refreshers + 1] = function()
 			b:SetText(GW.IsPicking() and "|cffffd100Press a button...|r" or GW.ButtonText())
 		end
+		NavAdd(b, clear)
 		y = y - 28
 
 		local sl = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
@@ -458,6 +749,7 @@ local function BuildSettings()
 		refreshers[#refreshers + 1] = function()
 			sb:SetText((DB.stick == "Left" and "Left" or "Right") .. " stick (click to switch)")
 		end
+		NavAdd(sb)
 		y = y - 36
 	end
 
@@ -510,6 +802,7 @@ local function BuildSettings()
 			addW:SetEnabled(#ws < GW.MAX_WHEELS)
 			delW:SetEnabled(#ws > 1)
 		end
+		NavAdd(prevW, nextW, addW, renW, delW)
 		y = y - 32
 	end
 
@@ -545,6 +838,7 @@ local function BuildSettings()
 	add:SetPoint("LEFT", nextB, "RIGHT", 8, 0)
 	add:SetText("Add...")
 	add:SetScript("OnClick", function() OpenPicker(nil) end)
+	NavAdd(back, prev, nextB, add)
 
 	refreshers[#refreshers + 1] = function()
 		local f = GW.editFolder and GW.EditRoot()[GW.editFolder]
@@ -633,6 +927,7 @@ local function BuildSettings()
 		clear:SetPoint("LEFT", down, "RIGHT", 4, 0)
 		clear:SetText("Clear")
 		clear:SetScript("OnClick", function() GW.Clear(Abs(i)) end)
+		NavAdd(drop, set, up, down, clear)
 
 		refreshers[#refreshers + 1] = function()
 			local a = Abs(i)
@@ -670,12 +965,13 @@ local function BuildSettings()
 	reset:SetPoint("LEFT", resetLayout, "RIGHT", 8, 0)
 	reset:SetText("Reset Gamepad Wheel...")
 	reset:SetScript("OnClick", function() StaticPopup_Show("GAMEPADWHEEL_RESET") end)
+	NavAdd(resetLayout, reset)
 
 	local cmds = panel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
 	cmds:SetPoint("TOPLEFT", resetLayout, "BOTTOMLEFT", 0, -8)
 	cmds:SetText("Slash commands: /gwheel (this page), /gwheel open, /gwheel bind, /gwheel reset, /gwheel debug")
 
-	panel:SetScript("OnShow", function() GW.RefreshPanel() end)
+	panel:SetScript("OnShow", function() HintText(); GW.RefreshPanel() end)
 
 	-- Blizzard's Options gets a small page that opens the editor window.
 	local stub = CreateFrame("Frame")
@@ -699,12 +995,19 @@ end
 
 GW.RefreshPanel = function()
 	if refreshers then for _, f in ipairs(refreshers) do f() end end
+	UpdateFocus()
 end
 
-function GW.OpenSettings()
+-- fromPad: opened with the controller (Y on the wheel), so show the
+-- highlight right away, starting on the first slot's icon.
+function GW.OpenSettings(fromPad)
 	local win = GW.editorWindow
 	if not win then return end
 	if InCombatLockdown() then Print("The editor opens out of combat.") return end
+	if not win:IsShown() then
+		nav.visible = fromPad and true or false
+		nav.r, nav.c = 5, 1
+	end
 	win:Show()
 	win:Raise()
 	GW.RefreshPanel()
