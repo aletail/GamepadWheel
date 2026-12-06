@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.3 (2026-12-06)
 
 - New: the editor works with the controller. The d-pad moves a gold highlight around the editor (wheel button, wheels, slot icons, Set..., Up, Down, Clear), A presses it, B goes back, and LB / RB switch the wheel you're editing. In the Set... menu and the picker the d-pad moves through the entries (left / right in the picker jump a page) and LB / RB switch the picker's lists. Anything pressed with a trigger held still goes to your bars.
 - Changed: the editor has its own window (opened by `/gwheel`, the minimap addon menu, Y on the wheel, or a button in Options → AddOns). Opening Blizzard's Options from the wheel could make the game block an action ("Interface action failed because of an AddOn").
