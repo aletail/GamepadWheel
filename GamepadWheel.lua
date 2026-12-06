@@ -163,8 +163,28 @@ local SMART = {
 	drink  = { label = "Best drink",  icon = ICON .. "INV_Drink_07",              none = "No drinks you can use in your bags." },
 	mount  = { label = "Mount",       icon = ICON .. "Ability_Mount_RidingHorse", none = "No mount found (in your bags or mount collection)." },
 	hearth = { label = "Hearthstone", icon = ICON .. "INV_Misc_Rune_01",          none = "No Hearthstone in your bags." },
+	pet    = { label = "Random pet",  icon = ICON .. "INV_Box_PetCarrier_01",     none = "No pets in your collection." },
 }
-local SMART_ORDER = { "food", "drink", "mount", "hearth" }
+local SMART_ORDER = { "food", "drink", "mount", "hearth", "pet" }
+
+-- Companion pets (WoW Forever's pet collection, C_PetJournal).
+local function PetInfo(guid)
+	if not (guid and C_PetJournal and C_PetJournal.GetPetInfoByPetID) then return nil end
+	local ok, _, customName, _, _, _, _, _, name, icon = pcall(C_PetJournal.GetPetInfoByPetID, guid)
+	if not ok or not name then return nil end
+	return customName or name, icon
+end
+
+local function OwnsPets()
+	if not (C_PetJournal and C_PetJournal.GetNumPets) then return false end
+	local ok, _, owned = pcall(C_PetJournal.GetNumPets)
+	return ok and (owned or 0) > 0
+end
+
+-- Summoning the same pet again puts it away (as in the pet collection).
+local function PetMacro(guid)
+	return "/run C_PetJournal.SummonPetByGUID(\"" .. guid .. "\")"
+end
 
 ---------------------------------------------------------------------------
 -- The default wheel. Slice 1 is at the top; the rest go clockwise.
@@ -227,6 +247,15 @@ Resolve = function(s)
 		r.name = ItemName(s.id) or ("toy " .. tostring(s.id))
 		r.icon = ItemIcon(s.id)
 		r.attrs = { type = "toy", toy = s.id }
+	elseif s.kind == "pet" then
+		local name, icon = PetInfo(s.guid)
+		r.name = name or s.name or "Pet"
+		r.icon = icon or s.icon
+		if name then
+			r.attrs = { type = "macro", macrotext = PetMacro(s.guid) }
+		else
+			r.missing = r.name .. " isn't in your pet collection."
+		end
 	elseif s.kind == "macro" then
 		r.name = s.name
 		local i = GetMacroIndexByName(s.name or "")
@@ -254,7 +283,14 @@ Resolve = function(s)
 		elseif s.smart == "drink" then id = BestConsumable(DRINK)
 		elseif s.smart == "hearth" then id = ItemCount(HEARTHSTONE) > 0 and HEARTHSTONE or nil
 		end
-		if s.smart == "mount" then
+		if s.smart == "pet" then
+			if OwnsPets() then
+				r.sub = "Random favorite"
+				r.attrs = { type = "macro", macrotext = "/run C_PetJournal.SummonRandomPet(C_PetJournal.HasFavoritePets())" }
+			else
+				r.missing = def.none
+			end
+		elseif s.smart == "mount" then
 			local bag = BagMount()
 			if HasJournalMounts() then
 				r.sub = "Random favorite"
@@ -1473,6 +1509,34 @@ SOURCES.mounts = function()
 	return out
 end
 
+SOURCES.pets = function()
+	local out = {}
+	pcall(function()
+		if C_PetJournal and C_PetJournal.GetNumPets then
+			for i = 1, (C_PetJournal.GetNumPets() or 0) do
+				local guid, _, isOwned, customName, _, favorite, isRevoked, name, icon = C_PetJournal.GetPetInfoByIndex(i)
+				if guid and isOwned and not isRevoked then
+					out[#out + 1] = { name = customName or name, icon = icon, sub = favorite and "favorite" or nil,
+						fav = favorite, slice = { kind = "pet", guid = guid } }
+				end
+			end
+		end
+	end)
+	-- Companion pet items in your bags.
+	EachBagItem(function(id)
+		local _, _, _, _, _, classID, subclassID = GetInstant(id)
+		if classID == 15 and subclassID == 2 and GetItemSpellF(id) then
+			out[#out + 1] = { name = ItemName(id) or ("item " .. id), icon = ItemIcon(id),
+				sub = "in bags", slice = { kind = "item", id = id } }
+		end
+	end)
+	table.sort(out, function(a, b)
+		if (a.fav and true or false) ~= (b.fav and true or false) then return a.fav and true or false end
+		return (a.name or "") < (b.name or "")
+	end)
+	return out
+end
+
 SOURCES.macros = function()
 	local out = {}
 	local global, char = GetNumMacros()
@@ -1499,10 +1563,10 @@ SOURCES.emotes = function()
 end
 
 GW.SOURCE_ORDER = {
-	{ "spells", "Spells" }, { "professions", "Professions" }, { "items", "Bag items" },
-	{ "toys", "Toys" }, { "mounts", "Mounts" }, { "macros", "Macros" }, { "emotes", "Emotes" },
+	{ "professions", "Professions" }, { "items", "Bag items" }, { "toys", "Toys" }, { "mounts", "Mounts" },
+	{ "pets", "Pets" }, { "macros", "Macros" }, { "emotes", "Emotes" },
 }
-GW.FILL_LABEL = { toys = "toys", professions = "profession spells", mounts = "mounts", emotes = "emotes" }
+GW.FILL_LABEL = { toys = "toys", professions = "profession spells", mounts = "mounts", pets = "pets", emotes = "emotes" }
 
 function GW.Source(kind)
 	local f = SOURCES[kind]
@@ -1510,7 +1574,7 @@ function GW.Source(kind)
 end
 
 local function SliceKey(s)
-	return s and (s.kind .. ":" .. tostring(s.id or s.name or s.text or s.smart)) or ""
+	return s and (s.kind .. ":" .. tostring(s.id or s.guid or s.name or s.text or s.smart)) or ""
 end
 
 local function FreeSlot(list, limit)
@@ -1636,6 +1700,9 @@ local function CursorSlice()
 		end
 		if spellID then return { kind = "spell", id = spellID } end
 		return nil, "Couldn't read that mount."
+	elseif kind == "battlepet" then
+		if PetInfo(a1) then return { kind = "pet", guid = a1 } end
+		return nil, "Couldn't read that pet."
 	elseif kind == "companion" then
 		local spellID = GetCompanionInfo and select(3, GetCompanionInfo(a2, a1))
 		if spellID then return { kind = "spell", id = spellID } end
@@ -1766,6 +1833,8 @@ function GW.Describe(s)
 		return (s.name or "?") .. " |cff808080(macro)|r"
 	elseif s.kind == "toy" then
 		return (ItemName(s.id) or ("toy " .. s.id)) .. " |cff808080(toy)|r"
+	elseif s.kind == "pet" then
+		return (PetInfo(s.guid) or s.name or "Pet") .. " |cff808080(pet)|r"
 	elseif s.kind == "item" then
 		return ItemName(s.id) or ("item " .. s.id)
 	elseif s.kind == "spell" then

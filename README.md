@@ -12,14 +12,14 @@ Gamepad Wheel adds to the game's own UI instead of replacing it. It has one fram
 - **One button opens the wheel:** a d-pad or face button on any LT/RT layer (for example LT + RT + d-pad Up), or a bumper, stick click or keyboard key.
 - **Stick to choose, A to use, B to go back:** the right stick points at a slice (switchable to the left stick). The d-pad works too, and so does the mouse.
 - **8 slices, plus folders:** a slice can be a folder that opens a second wheel of its own 8 slices, so the things you use most are one flick away and everything else is two.
-- **Fully customizable:** drag a spell, item, toy, macro or mount onto any slice, or add:
-  - **Smart slices** that pick from your bags each time: *Best food*, *Best drink*, *Mount* (a random favorite from your collection, or the mount in your bags) and *Hearthstone*.
+- **Fully customizable:** put an item, toy, mount, pet, profession spell, macro or emote on any slice, or add:
+  - **Smart slices** that pick from your bags each time: *Best food*, *Best drink*, *Mount* (a random favorite from your collection, or the mount in your bags), *Hearthstone* and *Random pet* (a random favorite companion).
   - **Emotes and chat commands:** `/wave`, `/cheer`, `/s Hello!`, `/e tips their hat`...
   - **Folders.**
 - **Sensible defaults:** Best food, Best drink, Mount, Hearthstone, then folders for Toys, Buffs, Professions and Emotes (with 8 emotes already in it).
 - **Smart folders:** Toys and Professions fill themselves with up to 8 of your toys and profession spells the first time there's something to add. After that they're yours to change.
 - **Pages:** a folder holds up to 40 slices, in pages of 8. Flip pages with the bumpers (or the mouse wheel).
-- **Set up without leaving the settings page:** click a slot's icon to pick from lists of your spells, profession spells, bag items, toys, mounts, macros and emotes (with search). Dragging from your spellbook or bags works too.
+- **Set up without leaving the settings page:** click a slot's icon to pick from lists of your profession spells, bag items, toys, mounts, pets, macros and emotes (with search). Dragging from your bags or collections works too.
 - **Minimap addon menu entry** and a settings page under **Options → AddOns → Gamepad Wheel**.
 
 ## Install

@@ -98,7 +98,7 @@ local function ShowTextPopup(key, slot, text)
 end
 
 ---------------------------------------------------------------------------
--- Picker: lists of your spells, profession spells, bag items, toys, mounts,
+-- Picker: lists of your profession spells, bag items, toys, mounts, pets,
 -- macros and emotes, read from the game. Click one to add it.
 ---------------------------------------------------------------------------
 local PICK_ROWS = 10
@@ -127,7 +127,7 @@ picker.status:SetPoint("RIGHT", -12, 0)
 picker.status:SetJustifyH("LEFT")
 
 local tabs = {}
-local pickState = { kind = "spells", list = {}, filtered = {}, offset = 0, slot = nil }
+local pickState = { kind = "toys", list = {}, filtered = {}, offset = 0, slot = nil }
 
 local search = CreateFrame("EditBox", nil, picker, "InputBoxTemplate")
 search:SetSize(240, 20)
@@ -284,7 +284,7 @@ local function OpenPicker(slot, kind)
 	end
 	picker:Show()
 	search:SetText("")
-	LoadKind(kind or pickState.kind or "spells")
+	LoadKind(kind or pickState.kind or "toys")
 end
 GW.OpenPicker = OpenPicker
 
@@ -307,7 +307,7 @@ local function ChooserOptions(slot)
 	if cur and cur.kind == "folder" then
 		opts[#opts + 1] = { "Edit folder", function() EditFolder(slot) end }
 		opts[#opts + 1] = { "Add to folder...", function() OpenPicker(slot) end }
-		for _, kind in ipairs({ "toys", "professions", "mounts", "emotes" }) do
+		for _, kind in ipairs({ "toys", "professions", "mounts", "pets", "emotes" }) do
 			opts[#opts + 1] = { "Fill with " .. GW.FILL_LABEL[kind], function() GW.FillFolder(slot, kind) end }
 		end
 		opts[#opts + 1] = { "Rename folder...", function() ShowTextPopup("GAMEPADWHEEL_FOLDER", slot, cur.name) end }
@@ -552,7 +552,7 @@ local function BuildSettings()
 	help:SetPoint("TOPLEFT", 16, y)
 	help:SetWidth(600)
 	help:SetJustifyH("LEFT")
-	help:SetText("Click a slot's icon to pick from your spells, profession spells, bag items, toys, mounts, macros "
+	help:SetText("Click a slot's icon to pick from your profession spells, bag items, toys, mounts, pets, macros "
 		.. "or emotes. Click a folder's icon to edit it; folders hold up to 40 (pages of 8, flipped with the bumpers). "
 		.. "Set... has smart slices, emotes and folders. Empty slots on the main wheel stay empty, like the game's own menu.")
 	y = y - 44

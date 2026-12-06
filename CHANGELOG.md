@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- New: pets. A Pets list in the picker (your collected pets, favorites first, plus companion pet items in your bags), a *Random pet* smart slice, "Fill with pets" for folders, and pets can be dragged from the pet collection.
+- Changed: the picker no longer has a Spells list (too long to be useful on a wheel). Profession spells are still there, and spells can still be dragged onto a slot.
+
 ## 1.0.2 (2026-12-05)
 
 - Changed: setting the wheel button keeps the settings window open. Your press is read straight from the controller (the menu ignores it), and the bar slot is worked out the way WoW Forever's bar does it. B cancels.
