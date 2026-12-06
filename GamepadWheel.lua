@@ -8,7 +8,10 @@
 --   A:             uses the slice (or opens a folder).
 --   B:             back out of a folder, or close the wheel.
 --
--- Every slice is customizable in Options > AddOns > Gamepad Wheel (with the
+-- The wheel has 12 slots. The top one holds your usable quest items by
+-- itself (one item: A uses it; more: A opens a list of them).
+--
+-- Every other slice is customizable in Options > AddOns > Gamepad Wheel (with the
 -- mouse): drag a spell, item, toy, macro or mount onto it, or pick a smart
 -- slice (best food, best drink, mount, hearthstone), an emote / chat command,
 -- or a folder that opens a second wheel.
@@ -24,9 +27,12 @@ local ADDON = ...
 local GW = {}
 _G.GamepadWheel = GW
 
-local MAX = 8              -- slices per wheel (a stick is accurate to about 8 directions)
-local FOLDER_MAX = 40      -- slices in a folder (5 pages of 8)
+local MAX = 12             -- slices per wheel (30 degrees each)
+local FOLDER_MAX = 48      -- slices in a folder (4 pages of 12)
 local DEAD = 0.5           -- stick dead zone
+local STICKY = 4           -- degrees past a slice's edge before the stick leaves it
+local QUEST_SLOT = 1       -- quest items always sit at the top of the main wheel
+local QUEST_PAGE = "quest" -- the quest items list, when there's more than one
 local ICON = "Interface\\Icons\\"
 local FOLDER_ICON = ICON .. "INV_Misc_Bag_08"
 local TEXT_ICON = ICON .. "INV_Misc_Note_01"
@@ -167,10 +173,42 @@ local SMART = {
 local SMART_ORDER = { "food", "drink", "mount", "hearth" }
 
 ---------------------------------------------------------------------------
--- The default wheel. Slice 1 is at the top; the rest go clockwise.
+-- Quest items: usable items from quests in your bags (the ones you have to
+-- use on something). They show up at the top of the main wheel by themselves.
+---------------------------------------------------------------------------
+local QUEST_CLASS = (Enum and Enum.ItemClass and Enum.ItemClass.Questitem) or 12
+local QUEST_ICON = ICON .. "INV_Misc_Note_02"
+
+local function QuestItems()
+	local out, seen = {}, {}
+	EachBagItem(function(id)
+		if seen[id] then return end
+		seen[id] = true
+		local _, _, _, _, _, classID = GetInstant(id)
+		if classID == QUEST_CLASS and GetItemSpellF(id) then out[#out + 1] = id end
+	end)
+	return out
+end
+
+local function QuestSlices()
+	local out = {}
+	for i, id in ipairs(QuestItems()) do out[i] = { kind = "item", id = id } end
+	return out
+end
+
+---------------------------------------------------------------------------
+-- The default wheel. Slot 1 (the top) is quest items; the rest go clockwise,
+-- 30 degrees apart: 4 is right, 7 is the bottom, 10 is left.
 ---------------------------------------------------------------------------
 local function Cmd(text, label) return { kind = "command", text = text, label = label } end
-local PRESET = {
+local LAYOUT = 12   -- CDB.layout once a wheel is in the 12-slot layout
+
+-- Wheels from 1.0.x had 8 slots, 45 degrees apart. Up, right, down and left
+-- stay put; the old top slice moves one step clockwise to make room for
+-- quest items; the diagonals go to the nearest slot clockwise.
+local FROM_8 = { 2, 3, 4, 6, 7, 9, 10, 12 }
+
+local PRESET_8 = {
 	[1] = { kind = "smart", smart = "food" },
 	[2] = { kind = "smart", smart = "drink" },
 	[3] = { kind = "smart", smart = "mount" },
@@ -183,6 +221,16 @@ local PRESET = {
 		Cmd("/dance", "Dance"), Cmd("/laugh", "Laugh"), Cmd("/salute", "Salute"), Cmd("/sit", "Sit"),
 	} },
 }
+
+local function From8(old)
+	local new = { [QUEST_SLOT] = { kind = "quest" } }
+	for i = 1, 8 do
+		if old[i] then new[FROM_8[i]] = old[i] end
+	end
+	return new
+end
+
+local PRESET = From8(PRESET_8)
 
 ---------------------------------------------------------------------------
 -- What a slice does right now: its secure attributes, icon and name.
@@ -245,6 +293,25 @@ Resolve = function(s)
 		r.folder = true
 		r.icon = FolderIcon(s)
 		r.sub = CountSlices(s.slices) .. " inside"
+	elseif s.kind == "quest" then
+		local items = QuestItems()
+		r.quest = true
+		r.name = "Quest items"
+		r.icon = QUEST_ICON
+		if #items == 0 then
+			r.missing = "No usable quest items in your bags."
+		elseif #items == 1 then
+			local id = items[1]
+			r.name = ItemName(id) or r.name
+			r.icon = ItemIcon(id) or r.icon
+			r.count = ItemCount(id)
+			r.sub = "Quest item"
+			r.attrs = { type = "item", item = "item:" .. id }
+		else
+			r.folder = true
+			r.icon = ItemIcon(items[1]) or r.icon
+			r.sub = #items .. " quest items"
+		end
 	elseif s.kind == "smart" then
 		local def = SMART[s.smart] or SMART.food
 		r.name = def.label
@@ -279,25 +346,17 @@ Resolve = function(s)
 end
 
 ---------------------------------------------------------------------------
--- The wheel. It's drawn like WoW Forever's own radial menu (Start), with the
--- same art, layout and sounds (see Blizzard_Gamepad/UI/Radials/GamepadRadial).
--- Slot 1 is at the top and the rest go clockwise; empty slots stay empty.
+-- The wheel. It keeps WoW Forever's radial menu look (Start): header, page
+-- dots, footer, button icons and sounds, but the wheel itself is drawn here
+-- with 12 segments (Forever's art is cut into 8).
+-- Slot 1 is at the top and the rest go clockwise; empty slots are greyed.
 ---------------------------------------------------------------------------
-local HIGHLIGHT_DISTANCE = 150   -- Blizzard's values
-local ICON_DISTANCE = 20
-local HIGHLIGHT_ROTATION_CORRECTION = 270
-
--- Blizzard numbers its segments counter-clockwise from east; ours go
--- clockwise from north. Slot p -> Blizzard segment id.
-local function BlizzID(p) return ((2 - (p - 1)) % 8) + 1 end
-local SEGMENT_CENTER = {  -- by Blizzard id
-	{ 150, 0 }, { 112, 112 }, { 0, 150 }, { -112, 112 },
-	{ -150, 0 }, { -112, -112 }, { 0, -150 }, { 112, -112 },
-}
-local LABEL_OFFSET = {    -- by Blizzard id: where the label sits from the icon
-	{ 60, 0 }, { 30, 45 }, { 0, 60 }, { -30, 45 },
-	{ -60, 0 }, { -30, -45 }, { 0, -60 }, { 30, -45 },
-}
+local OUTER_R = 190      -- edge of the disc
+local INNER_R = 68       -- edge of the hub
+local ICON_R = 130       -- where slice icons sit
+local LABEL_R = 228      -- where slice names sit (just outside the disc)
+local SEG = 360 / MAX    -- degrees per segment
+local GOLD = { 1, 0.82, 0 }
 
 local function Sound(key)
 	local id = type(SOUNDKIT) == "table" and SOUNDKIT[key]
@@ -309,47 +368,139 @@ local function Atlas(tex, name, useSize)
 	return ok and tex:GetAtlas() ~= nil
 end
 
+-- 0 degrees = up, clockwise. Returns x, y from the wheel's center.
+local function Polar(deg, r)
+	local a = math.rad(deg)
+	return r * math.sin(a), r * math.cos(a)
+end
+
+local function AngleOf(pos)
+	return (pos - 1) * SEG
+end
+
+local function Circle(tex)
+	local mask = tex:GetParent():CreateMaskTexture()
+	mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+	mask:SetAllPoints(tex)
+	tex:AddMaskTexture(mask)
+end
+
 local wheel = CreateFrame("Frame", "GamepadWheelFrame", UIParent)
 wheel:SetSize(400, 590)
 wheel:SetPoint("CENTER", UIParent, "CENTER", 312, 0)  -- where Forever's own radial sits
 wheel:SetFrameStrata("DIALOG")
 wheel:Hide()
 
-local wBackground = wheel:CreateTexture(nil, "OVERLAY", nil, -3)
-wBackground:SetPoint("CENTER", 0, 10)
-if not Atlas(wBackground, "gamepad-radial-menu-wheelbg", true) then
-	-- Fallback (outside WoW Forever): a dark disc.
-	wBackground:SetSize(400, 400)
-	wBackground:SetColorTexture(0, 0, 0, 0.6)
-	local mask = wheel:CreateMaskTexture()
-	mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-	mask:SetAllPoints(wBackground)
-	wBackground:AddMaskTexture(mask)
-end
-
 -- Secure buttons can't be anchored to textures, so the slices hang off this
--- invisible frame at the wheel art's center.
+-- invisible frame at the wheel's center.
 local wCenter = CreateFrame("Frame", nil, wheel)
 wCenter:SetSize(1, 1)
 wCenter:SetPoint("CENTER", wheel, "CENTER", 0, 10)
 
-local wHighlight = wheel:CreateTexture(nil, "OVERLAY", nil, -2)
-if not Atlas(wHighlight, "gamepad-radial-menu-selected", true) then
-	wHighlight:SetSize(90, 90)
-	wHighlight:SetColorTexture(1, 0.8, 0.2, 0.25)
+-- The disc: dark, with a lighter rim and hub, like Forever's.
+local wBackground = wheel:CreateTexture(nil, "BACKGROUND", nil, -3)
+wBackground:SetSize(OUTER_R * 2, OUTER_R * 2)
+wBackground:SetPoint("CENTER", wCenter)
+wBackground:SetColorTexture(0.02, 0.03, 0.05, 0.78)
+Circle(wBackground)
+
+local wHub = wheel:CreateTexture(nil, "BACKGROUND", nil, -1)
+wHub:SetSize(INNER_R * 2, INNER_R * 2)
+wHub:SetPoint("CENTER", wCenter)
+wHub:SetColorTexture(0, 0, 0, 0.55)
+Circle(wHub)
+
+-- Lines (rings, dividers, the highlight's arcs). Line objects need a newer
+-- client; without them the wheel still works, just plainer.
+local function NewLine(layer, sub, thick, r, g, b, a)
+	if not wheel.CreateLine then return nil end
+	local l = wheel:CreateLine(nil, layer, nil, sub)
+	l:SetThickness(thick)
+	l:SetColorTexture(r, g, b, a)
+	return l
 end
-wHighlight:Hide()
+
+local function PlaceLine(l, x1, y1, x2, y2)
+	l:ClearAllPoints()
+	l:SetStartPoint("CENTER", wCenter, x1, y1)
+	l:SetEndPoint("CENTER", wCenter, x2, y2)
+end
+
+-- An arc from deg1 to deg2 at radius r, as short lines. Returns the lines.
+local function Arc(lines, deg1, deg2, r, layer, sub, thick, color, alpha)
+	local steps = math.max(2, math.ceil(math.abs(deg2 - deg1) / 5))
+	for k = 1, steps do
+		local l = lines[k] or NewLine(layer, sub, thick, color[1], color[2], color[3], alpha)
+		if not l then return lines end
+		lines[k] = l
+		local a1 = deg1 + (deg2 - deg1) * (k - 1) / steps
+		local a2 = deg1 + (deg2 - deg1) * k / steps
+		local x1, y1 = Polar(a1, r)
+		local x2, y2 = Polar(a2, r)
+		PlaceLine(l, x1, y1, x2, y2)
+	end
+	return lines
+end
+
+Arc({}, 0, 360, OUTER_R - 1, "BACKGROUND", 0, 2, { 0.75, 0.62, 0.35 }, 0.55)
+Arc({}, 0, 360, INNER_R, "BACKGROUND", 0, 2, { 0.75, 0.62, 0.35 }, 0.35)
+for k = 0, MAX - 1 do
+	local l = NewLine("BACKGROUND", 0, 1.5, 1, 1, 1, 0.14)
+	if l then
+		local deg = k * SEG + SEG / 2
+		local x1, y1 = Polar(deg, INNER_R + 2)
+		local x2, y2 = Polar(deg, OUTER_R - 3)
+		PlaceLine(l, x1, y1, x2, y2)
+	end
+end
+
+-- The highlight: a gold arc on the rim and the hub over the selected
+-- segment, and a glow behind its icon.
+local hlRim, hlHub = {}, {}
+local hlGlow = wheel:CreateTexture(nil, "BACKGROUND", nil, 1)
+hlGlow:SetSize(74, 74)
+hlGlow:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.22)
+Circle(hlGlow)
+hlGlow:Hide()
+local hlShown = false
+
+local function HideHighlight()
+	hlShown = false
+	hlGlow:Hide()
+	for _, l in ipairs(hlRim) do l:Hide() end
+	for _, l in ipairs(hlHub) do l:Hide() end
+end
+
+local function ShowHighlight(pos, dim)
+	hlShown = true
+	local c = AngleOf(pos)
+	local half = SEG / 2 - 1.5
+	local color = dim and { 0.55, 0.55, 0.55 } or GOLD
+	Arc(hlRim, c - half, c + half, OUTER_R - 4, "ARTWORK", 2, 5, GOLD, 1)
+	Arc(hlHub, c - half, c + half, INNER_R + 3, "ARTWORK", 2, 3, GOLD, 0.8)
+	for _, list in ipairs({ hlRim, hlHub }) do
+		for _, l in ipairs(list) do
+			l:SetColorTexture(color[1], color[2], color[3], list == hlRim and 1 or 0.8)
+			l:Show()
+		end
+	end
+	local x, y = Polar(c, ICON_R)
+	hlGlow:ClearAllPoints()
+	hlGlow:SetPoint("CENTER", wCenter, "CENTER", x, y)
+	hlGlow:SetColorTexture(color[1], color[2], color[3], 0.22)
+	hlGlow:Show()
+end
 
 local wHeader = wheel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
 wHeader:SetPoint("BOTTOM", wheel, "TOP", 0, 25)
 wHeader:SetTextColor(1, 1, 1)
 
--- Page dots (folders with more than 8), like the Main Menu's.
+-- Page dots (folders with more than one page), like the Main Menu's.
 local wPageBG = wheel:CreateTexture(nil, "OVERLAY", nil, -2)
 wPageBG:SetPoint("TOP", wHeader, "BOTTOM", 0, 4)
 Atlas(wPageBG, "gamepad-radial-menu-toptext", true)
 local pageDots = {}
-for i = 1, FOLDER_MAX / MAX do
+for i = 1, math.ceil(FOLDER_MAX / MAX) do
 	local d = wheel:CreateTexture(nil, "OVERLAY")
 	d:SetSize(15, 15)
 	pageDots[i] = d
@@ -392,9 +543,9 @@ promptB:SetPoint("TOP", wFooter, "CENTER", 30, -14)
 wBack:SetPoint("LEFT", promptB, "RIGHT", 4, 0)
 
 local navOwner = CreateFrame("Frame")
-local page          -- nil = main wheel, or the index of the folder that's open
-local folderPage, pageCount = 1, 1   -- pages of 8 inside a folder
-local shown = {}    -- [position 1-8] = { index = i, slice = s, r = resolved } (nil = empty)
+local page          -- nil = main wheel, a folder's index, or QUEST_PAGE
+local folderPage, pageCount = 1, 1   -- pages of 12 inside a folder
+local shown = {}    -- [position 1-12] = { index = i, slice = s, r = resolved } (nil = empty)
 local selected = 1
 local lastRootPos   -- where you were on the main wheel before opening a folder
 
@@ -403,50 +554,39 @@ local PRESS = [[
 ]]
 local ATTRS = { "type", "spell", "item", "toy", "macro", "macrotext" }
 
--- Where things go for slot p (relative to the wheel art's center).
-local function SegmentGeometry(p)
-	local id = BlizzID(p)
-	local deg = (id - 1) * 45
-	local cx, cy = SEGMENT_CENTER[id][1], SEGMENT_CENTER[id][2]
-	local ix = cx - ICON_DISTANCE * math.cos(math.rad(deg))
-	local iy = cy - ICON_DISTANCE * math.sin(math.rad(deg))
-	local hx = HIGHLIGHT_DISTANCE * math.cos(math.rad(deg))
-	local hy = HIGHLIGHT_DISTANCE * math.sin(math.rad(deg))
-	return ix, iy, hx, hy, math.rad(deg - HIGHLIGHT_ROTATION_CORRECTION), LABEL_OFFSET[id][1], LABEL_OFFSET[id][2]
-end
-
 local sliceButtons = {}
 for i = 1, MAX do
-	local ix, iy, hx, hy, rot, lx, ly = SegmentGeometry(i)
+	local deg = AngleOf(i)
+	local ix, iy = Polar(deg, ICON_R)
+	local lx, ly = Polar(deg, LABEL_R)
+	-- Empty slots show a dim socket.
+	local socket = wheel:CreateTexture(nil, "BACKGROUND", nil, 2)
+	socket:SetSize(40, 40)
+	socket:SetPoint("CENTER", wCenter, "CENTER", ix, iy)
+	socket:SetColorTexture(1, 1, 1, 0.07)
+	Circle(socket)
+	socket:Hide()
+
 	local b = CreateFrame("Button", "GamepadWheelSlice" .. i, wheel, "SecureActionButtonTemplate, SecureHandlerBaseTemplate")
-	b:SetSize(56, 56)
+	b:SetSize(50, 50)
 	b:SetPoint("CENTER", wCenter, "CENTER", ix, iy)
 	b:RegisterForClicks("AnyDown", "AnyUp")
 	b:SetAttribute("pressphase", true)
 	b:WrapScript(b, "OnClick", PRESS)
 	b.icon = b:CreateTexture(nil, "ARTWORK")
-	b.icon:SetSize(42, 42)
+	b.icon:SetSize(40, 40)
 	b.icon:SetPoint("CENTER")
-	local mask = b:CreateMaskTexture()
-	mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-	mask:SetAllPoints(b.icon)
-	b.icon:AddMaskTexture(mask)
-	b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+	Circle(b.icon)
+	b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	b.text:SetPoint("CENTER")
-	b.text:SetWidth(70)
+	b.text:SetWidth(60)
 	b.count = b:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
-	b.count:SetPoint("BOTTOMRIGHT", -4, 4)
-	b.label = wheel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-	b.label:SetSize(90, 40)
+	b.count:SetPoint("BOTTOMRIGHT", -3, 3)
+	b.label = wheel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	b.label:SetSize(84, 30)
 	b.label:SetWordWrap(true)
-	b.label:SetPoint("CENTER", b, "CENTER", lx, ly)
-	b.disabled = wheel:CreateTexture(nil, "OVERLAY", nil, -1)
-	if Atlas(b.disabled, "gamepad-radial-menu-disabled", true) then
-		b.disabled:SetPoint("CENTER", wBackground, "CENTER", hx, hy)
-		b.disabled:SetRotation(rot)
-	end
-	b.disabled:Hide()
-	b.hx, b.hy, b.rot = hx, hy, rot
+	b.label:SetPoint("CENTER", wCenter, "CENTER", lx, ly)
+	b.socket = socket
 	b:SetScript("OnEnter", function(self) GW.Select(self.pos) end)
 	b:HookScript("OnClick", function(self, _, down)
 		if down ~= nil and down ~= Phase() then return end
@@ -458,6 +598,7 @@ for i = 1, MAX do
 end
 
 local function CurrentList()
+	if page == QUEST_PAGE then return QuestSlices() end
 	if page then
 		local f = CDB.slices[page]
 		return f and f.slices or {}
@@ -465,8 +606,8 @@ local function CurrentList()
 	return CDB.slices
 end
 
-local function AngleOf(pos)
-	return (pos - 1) * 45
+local function AngleDiff(a, b)
+	return math.abs(((a - b) + 180) % 360 - 180)
 end
 
 -- The filled slot closest to an angle (0 = up, clockwise).
@@ -474,7 +615,7 @@ local function Nearest(deg)
 	local best, bestD
 	for pos = 1, MAX do
 		if shown[pos] then
-			local d = math.abs(((deg - AngleOf(pos)) + 180) % 360 - 180)
+			local d = AngleDiff(deg, AngleOf(pos))
 			if not bestD or d < bestD then best, bestD = pos, d end
 		end
 	end
@@ -483,8 +624,17 @@ end
 
 -- The slot whose segment an angle falls in (nil if it's empty).
 local function SectorAt(deg)
-	local pos = math.floor(((deg + 22.5) % 360) / 45) + 1
+	local pos = math.floor(((deg + SEG / 2) % 360) / SEG) + 1
 	return shown[pos] and pos or nil
+end
+
+-- The next filled slot clockwise (dir 1) or counter-clockwise (dir -1).
+local function Step(from, dir)
+	for k = 1, MAX - 1 do
+		local pos = ((from - 1 + dir * k) % MAX) + 1
+		if shown[pos] then return pos end
+	end
+	return from
 end
 
 local function FirstFilled()
@@ -495,19 +645,14 @@ function GW.Select(pos)
 	if not wheel:IsShown() or InCombatLockdown() then return end
 	local e = pos and shown[pos]
 	if not e then
-		wHighlight:Hide()
+		HideHighlight()
 		wName:SetText(FirstFilled() and "" or "Empty")
 		wSub:SetText(FirstFilled() and "" or "Add slices in /gwheel")
 		return
 	end
-	if pos ~= selected or not wHighlight:IsShown() then Sound("GAMEPAD_RADIAL_MENU_HIGHLIGHT") end
+	if pos ~= selected or not hlShown then Sound("GAMEPAD_RADIAL_MENU_HIGHLIGHT") end
 	selected = pos
-	local b = sliceButtons[pos]
-	wHighlight:ClearAllPoints()
-	wHighlight:SetPoint("CENTER", wBackground, "CENTER", b.hx, b.hy)
-	wHighlight:SetRotation(b.rot)
-	wHighlight:SetDesaturated(e.r.missing and true or false)
-	wHighlight:Show()
+	ShowHighlight(pos, e.r.missing and true or false)
 	wName:SetText(e.r.name or "")
 	if e.r.missing then
 		wSub:SetText("|cffff6060" .. e.r.missing .. "|r")
@@ -546,9 +691,14 @@ end
 function GW.Layout()
 	if InCombatLockdown() or not CDB then return end
 	local list = CurrentList()
+	if page == QUEST_PAGE and #list < 2 then
+		-- Down to one (or none) while the list was open: back to the wheel.
+		page, selected, folderPage = nil, QUEST_SLOT, 1
+		list = CurrentList()
+	end
 	wipe(shown)
 	if page then
-		-- Folders: their slices fill the wheel in order, 8 per page.
+		-- Folders: their slices fill the wheel in order, 12 per page.
 		local all = {}
 		for i = 1, FOLDER_MAX do
 			if list[i] then all[#all + 1] = { index = i, slice = list[i] } end
@@ -585,7 +735,8 @@ function GW.Layout()
 			end
 			local off = e.r.missing and true or false
 			b.icon:SetDesaturated(off)
-			b.disabled:SetShown(off and b.disabled:GetAtlas() ~= nil)
+			b.icon:SetAlpha(off and 0.6 or 1)
+			b.socket:Hide()
 			if off then b.label:SetTextColor(0.5, 0.5, 0.5) else b.label:SetTextColor(1, 0.82, 0) end
 			b.text:SetTextColor(off and 0.5 or 1, off and 0.5 or 1, off and 0.5 or 1)
 			b.count:SetText((e.r.count and e.r.count > 1) and e.r.count or "")
@@ -593,17 +744,21 @@ function GW.Layout()
 			b:Show()
 		else
 			b.label:Hide()
-			b.disabled:Hide()
+			b.socket:Show()   -- empty slots stay on the wheel, greyed
 			b:Hide()
 		end
 	end
 	for _, pr in ipairs({ promptLB, promptRB, promptA, promptB }) do pr:Refresh() end
-	wHeader:SetText(page and (CDB.slices[page] and CDB.slices[page].name or "Folder") or "Gamepad Wheel")
+	if page == QUEST_PAGE then
+		wHeader:SetText("Quest items")
+	else
+		wHeader:SetText(page and (CDB.slices[page] and CDB.slices[page].name or "Folder") or "Gamepad Wheel")
+	end
 	wBack:SetText(page and "Back" or "Close")
 	LayoutPages()
 	GW.BindPages()
 	if not FirstFilled() then
-		wHighlight:Hide()
+		HideHighlight()
 		SetOverrideBindingClick(navOwner, true, "PAD1", "GamepadWheelNav", "Back")
 		GW.Select(nil)
 	else
@@ -612,15 +767,22 @@ function GW.Layout()
 	end
 end
 
--- Insecure helper the d-pad and B click while the wheel is open.
-local DIR = { Up = 0, Right = 90, Down = 180, Left = 270 }
+-- Insecure helper the d-pad and B click while the wheel is open. Up and
+-- down jump to the top or bottom; left and right step round the wheel
+-- (counter-clockwise / clockwise), so every one of the 12 slots is reachable.
+local DIR = { Up = 0, Down = 180 }
 local nav = CreateFrame("Button", "GamepadWheelNav", UIParent)
 nav:RegisterForClicks("AnyDown")
 nav:SetScript("OnClick", function(_, button)
 	if button == "Back" then GW.Back(); return end
 	if button == "PrevPage" then GW.FlipPage(-1); return end
 	if button == "NextPage" then GW.FlipPage(1); return end
-	local pos = DIR[button] and Nearest(DIR[button])
+	local pos
+	if button == "Left" or button == "Right" then
+		pos = shown[selected] and Step(selected, button == "Right" and 1 or -1) or FirstFilled()
+	else
+		pos = DIR[button] and Nearest(DIR[button])
+	end
 	if pos then GW.Select(pos) end
 end)
 
@@ -670,11 +832,19 @@ function GW.Open()
 	GW.Step("open wheel")
 	if not CDB then return end
 	if InCombatLockdown() then Print("The wheel works out of combat only."); return end
-	page, selected, folderPage = nil, lastRootPos or 1, 1
+	page, folderPage = nil, 1
+	selected = (lastRootPos ~= QUEST_SLOT and lastRootPos) or GW.DefaultPos()
 	wheel:Show()
 	Sound("GAMEPAD_RADIAL_MENU_OPEN")
 	BindNav()
 	GW.Layout()
+end
+
+-- Where the main wheel starts: quest items if you have any, else the next slot.
+function GW.DefaultPos()
+	local r = CDB and Resolve(CDB.slices[QUEST_SLOT])
+	if r and not r.missing then return QUEST_SLOT end
+	return QUEST_SLOT + 1
 end
 
 function GW.Close()
@@ -697,7 +867,7 @@ end
 function GW.OpenFolder(index)
 	GW.Step("open folder")
 	if InCombatLockdown() then return end
-	lastRootPos = selected
+	if not page then lastRootPos = selected end
 	page, selected, folderPage = index, 1, 1
 	GW.Layout()
 end
@@ -719,7 +889,8 @@ function GW.SliceUsed(pos)
 	local e = pos and shown[pos]
 	if not e or not e.r then return end
 	if e.r.folder then
-		C_Timer.After(0, function() GW.OpenFolder(e.index) end)
+		local target = e.r.quest and QUEST_PAGE or e.index
+		C_Timer.After(0, function() GW.OpenFolder(target) end)
 	elseif e.r.missing then
 		Print(e.r.missing)
 	else
@@ -873,8 +1044,12 @@ wheel:SetScript("OnUpdate", function()
 	local _, _, otherLen = StickState(OTHER_STICK[mode])
 	Capture((len or 0) > PUSHED or (otherLen or 0) <= PUSHED)
 	if x and y and (x * x + y * y) > DEAD * DEAD then
-		local pos = SectorAt(math.deg(math.atan2(x, y)) % 360)
-		if pos and (pos ~= selected or not wHighlight:IsShown()) then GW.Select(pos) end
+		local deg = math.deg(math.atan2(x, y)) % 360
+		-- A little stickiness at the edges, so the selection doesn't flicker
+		-- between two neighbours when the stick sits on the line.
+		if hlShown and shown[selected] and AngleDiff(deg, AngleOf(selected)) <= SEG / 2 + STICKY then return end
+		local pos = SectorAt(deg)
+		if pos and (pos ~= selected or not hlShown) then GW.Select(pos) end
 	end
 end)
 
@@ -1305,7 +1480,7 @@ end
 
 function GW.ResetLayout()
 	if InCombatLockdown() then Print("Can't change the wheel in combat."); return end
-	CDB.slices = DeepCopy(PRESET)
+	CDB.slices, CDB.layout = DeepCopy(PRESET), LAYOUT
 	GW.editFolder, GW.editPage = nil, 1
 	if wheel:IsShown() then GW.Close() end
 	RefreshPanel()
@@ -1543,7 +1718,7 @@ local function Fill(folder, kind, n)
 	return added
 end
 
--- Smart folders (Toys, Professions...) fill themselves with up to 8 things
+-- Smart folders (Toys, Professions...) fill themselves with up to 12 things (one page)
 -- the first time there's something to put in them. After that they're
 -- yours to change.
 function GW.AutoFill()
@@ -1565,7 +1740,7 @@ end
 
 ---------------------------------------------------------------------------
 -- Editing slices (used by the settings page). Slot numbers are absolute:
--- 1-8 on the main wheel, 1-40 in a folder (page 2 starts at 9).
+-- 1-12 on the main wheel (1 is quest items), 1-48 in a folder (page 2 starts at 13).
 ---------------------------------------------------------------------------
 GW.editFolder = nil  -- nil = editing the main wheel, or a folder's index
 GW.editPage = 1
@@ -1596,6 +1771,12 @@ function GW.EditPages()
 	for j = 1, FOLDER_MAX do if list[j] then highest = j end end
 	return math.min(FOLDER_MAX / MAX, math.floor(highest / MAX) + 1)
 end
+
+-- The quest items slot on the main wheel can't be changed or moved.
+local function Locked(i)
+	return not GW.editFolder and i == QUEST_SLOT
+end
+GW.Locked = Locked
 
 local function AfterEdit()
 	if wheel:IsShown() then GW.Layout() end
@@ -1652,6 +1833,7 @@ end
 function GW.AddSlice(i, s)
 	if InCombatLockdown() then Print("Can't change the wheel in combat."); return false end
 	if not s then return false end
+	if i and Locked(i) then Print("The top slot is for quest items; pick another.") return false end
 	local list, limit = EditList(), GW.EditLimit()
 	local cur = i and list[i]
 	local function Has(l, n)
@@ -1690,6 +1872,7 @@ end
 
 function GW.SetSlice(i, s)
 	if InCombatLockdown() then Print("Can't change the wheel in combat."); return end
+	if Locked(i) then return end
 	EditList()[i] = s
 	AfterEdit()
 end
@@ -1704,6 +1887,7 @@ end
 function GW.SetFolder(i, name)
 	name = (name or ""):gsub("^%s+", ""):gsub("%s+$", "")
 	if name == "" then return end
+	if Locked(i) then return end
 	local list = EditList()
 	if list[i] and list[i].kind == "folder" then
 		list[i].name = name
@@ -1728,7 +1912,7 @@ end
 function GW.Move(i, dir)
 	if InCombatLockdown() then return end
 	local j = i + dir
-	if j < 1 or j > GW.EditLimit() then return end
+	if j < 1 or j > GW.EditLimit() or Locked(i) or Locked(j) then return end
 	local list = EditList()
 	list[i], list[j] = list[j], list[i]
 	AfterEdit()
@@ -1736,6 +1920,7 @@ end
 
 function GW.Clear(i)
 	if InCombatLockdown() then Print("Can't change the wheel in combat."); return end
+	if Locked(i) then return end
 	local list = EditList()
 	local s = list[i]
 	if s and s.kind == "folder" and CountSlices(s.slices) > 0 then
@@ -1755,7 +1940,9 @@ end
 -- How a slice reads in the settings list.
 function GW.Describe(s)
 	if not s then return "|cff808080(empty)|r" end
-	if s.kind == "smart" then
+	if s.kind == "quest" then
+		return "Quest items |cff808080(automatic, always at the top)|r"
+	elseif s.kind == "smart" then
 		local def = SMART[s.smart]
 		return (def and def.label or "?") .. " |cff808080(smart)|r"
 	elseif s.kind == "folder" then
@@ -1784,6 +1971,7 @@ end
 GW.TEXT_ICON = TEXT_ICON
 
 GW.SMART, GW.SMART_ORDER, GW.MAX, GW.FOLDER_MAX = SMART, SMART_ORDER, MAX, FOLDER_MAX
+GW.QuestItems = QuestItems
 
 ---------------------------------------------------------------------------
 -- Events
@@ -1831,7 +2019,12 @@ ev:SetScript("OnEvent", function(_, event, arg1, arg2)
 		DB, CDB = GamepadWheelDB, GamepadWheelCharDB
 		for k, v in pairs(DEFAULTS) do if DB[k] == nil then DB[k] = v end end
 		for k, v in pairs(CHAR_DEFAULTS) do if CDB[k] == nil then CDB[k] = v end end
-		if CDB.slices == nil then CDB.slices = DeepCopy(PRESET) end
+		if CDB.slices == nil then
+			CDB.slices, CDB.layout = DeepCopy(PRESET), LAYOUT
+		elseif CDB.layout ~= LAYOUT then
+			CDB.slices, CDB.layout = From8(CDB.slices), LAYOUT
+		end
+		CDB.slices[QUEST_SLOT] = { kind = "quest" }
 		GW.ReleaseCamera()  -- in case the game closed with the wheel open
 		GW.DB, GW.CDB = DB, CDB
 		ev:UnregisterEvent("ADDON_LOADED")
@@ -1924,6 +2117,11 @@ local function ShowDebug()
 				.. " | " .. tostring(r.attrs and (r.attrs.item or r.attrs.macrotext and r.attrs.macrotext:gsub("\n", " | ")))
 		end)
 	end
+	Add(function()
+		local parts = {}
+		for _, id in ipairs(QuestItems()) do parts[#parts + 1] = tostring(ItemName(id) or id) end
+		return "Quest items: " .. (#parts > 0 and table.concat(parts, ", ") or "none") .. "   Layout: " .. tostring(CDB.layout)
+	end)
 	Add(function() return "Food buff name: " .. tostring(FOOD) .. "   Drink buff name: " .. tostring(DRINK)
 		.. "   Mount journal: " .. tostring(HasJournalMounts()) .. "   Bag mount: " .. tostring(BagMount()) end)
 	for i = 1, MAX do

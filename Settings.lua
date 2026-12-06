@@ -304,6 +304,7 @@ local function ChooserOptions(slot)
 	local list = GW.EditList()
 	local cur = list[slot]
 	local opts = {}
+	if GW.Locked(slot) then return opts end
 	if cur and cur.kind == "folder" then
 		opts[#opts + 1] = { "Edit folder", function() EditFolder(slot) end }
 		opts[#opts + 1] = { "Add to folder...", function() OpenPicker(slot) end }
@@ -448,8 +449,9 @@ local function BuildSettings()
 		local f = GW.editFolder and GW.CDB.slices[GW.editFolder]
 		local pages = GW.EditPages()
 		if (GW.editPage or 1) > pages then GW.editPage = pages end
-		header:SetText(f and ("Folder: " .. (f.name or "Folder")) or "Main wheel (1 is at the top, then clockwise)")
+		header:SetText(f and ("Folder: " .. (f.name or "Folder")) or "Main wheel (1 at the top, then clockwise: 4 right, 7 bottom, 10 left)")
 		local inFolder = f and true or false
+		header:SetWidth(inFolder and 250 or 600)
 		back:SetShown(inFolder)
 		prev:SetShown(inFolder)
 		nextB:SetShown(inFolder)
@@ -461,17 +463,17 @@ local function BuildSettings()
 	end
 	y = y - 28
 
-	-- Slot rows (8 per page)
-	local ROW = 32
+	-- Slot rows (12 per page)
+	local ROW = 26
 	for i = 1, MAX do
 		local ry = y - (i - 1) * ROW
 		local num = panel:CreateFontString(nil, "ARTWORK", "GameFontDisable")
-		num:SetPoint("TOPLEFT", 10, ry - 8)
+		num:SetPoint("TOPLEFT", 10, ry - 6)
 		num:SetWidth(26)
 		num:SetJustifyH("RIGHT")
 
 		local drop = CreateFrame("Button", nil, panel)
-		drop:SetSize(28, 28)
+		drop:SetSize(24, 24)
 		drop:SetPoint("TOPLEFT", 40, ry)
 		drop:RegisterForClicks("LeftButtonUp")
 		local bg = drop:CreateTexture(nil, "BACKGROUND")
@@ -486,6 +488,7 @@ local function BuildSettings()
 		plus:SetText("+")
 		drop:SetScript("OnReceiveDrag", function() GW.DropOn(Abs(i)) end)
 		drop:SetScript("OnClick", function()
+			if GW.Locked(Abs(i)) then ClearCursor(); return end
 			if GetCursorInfo() then
 				GW.DropOn(Abs(i))
 			else
@@ -496,6 +499,11 @@ local function BuildSettings()
 		drop:SetScript("OnEnter", function(self)
 			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 			GameTooltip:SetText("Slot " .. Abs(i))
+			if GW.Locked(Abs(i)) then
+				GameTooltip:AddLine("Your usable quest items show up here by themselves. With more than one, A opens a list of them.", 1, 1, 1, true)
+				GameTooltip:Show()
+				return
+			end
 			GameTooltip:AddLine("Click to choose from a list (or open a folder).", 1, 1, 1, true)
 			GameTooltip:AddLine("You can also drag a spell, item, toy, macro or mount here.", 0.8, 0.8, 0.8, true)
 			GameTooltip:Show()
@@ -503,14 +511,14 @@ local function BuildSettings()
 		drop:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
 		local label = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-		label:SetPoint("TOPLEFT", 76, ry - 8)
+		label:SetPoint("TOPLEFT", 72, ry - 6)
 		label:SetWidth(228)
 		label:SetJustifyH("LEFT")
 		label:SetWordWrap(false)
 
 		local set = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
 		set:SetSize(60, 22)
-		set:SetPoint("TOPLEFT", 310, ry - 3)
+		set:SetPoint("TOPLEFT", 310, ry - 1)
 		set:SetText("Set...")
 		set:SetScript("OnClick", function(self) ShowChooser(Abs(i), self) end)
 
@@ -541,9 +549,11 @@ local function BuildSettings()
 			icon:SetTexture(tex)
 			icon:SetShown(tex and true or false)
 			plus:SetShown(not tex)
-			up:SetEnabled(a > 1)
-			down:SetEnabled(a < GW.EditLimit())
-			clear:SetEnabled(s and true or false)
+			local locked = GW.Locked(a)
+			up:SetEnabled(a > 1 and not locked and not GW.Locked(a - 1))
+			down:SetEnabled(a < GW.EditLimit() and not locked)
+			clear:SetEnabled(s and not locked and true or false)
+			set:SetEnabled(not locked)
 		end
 	end
 	y = y - MAX * ROW - 4
@@ -553,8 +563,8 @@ local function BuildSettings()
 	help:SetWidth(600)
 	help:SetJustifyH("LEFT")
 	help:SetText("Click a slot's icon to pick from your spells, profession spells, bag items, toys, mounts, macros "
-		.. "or emotes. Click a folder's icon to edit it; folders hold up to 40 (pages of 8, flipped with the bumpers). "
-		.. "Set... has smart slices, emotes and folders. Empty slots on the main wheel stay empty, like the game's own menu.")
+		.. "or emotes. Click a folder's icon to edit it; folders hold up to 48 (pages of 12, flipped with the bumpers). "
+		.. "Set... has smart slices, emotes and folders. Slot 1 is your quest items, filled by itself. Empty slots stay on the wheel, greyed.")
 	y = y - 44
 
 	local resetLayout = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")

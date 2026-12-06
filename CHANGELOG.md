@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- New: the wheel has 12 slots (30 degrees each), drawn in the style of WoW Forever's own radial menu. Empty slots stay on the wheel, greyed, so slices never move around.
+- New: quest items. The top slot fills itself with the usable quest items in your bags: one item, A uses it; more than one, A opens a list of them. It's greyed when you have none.
+- Changed: your wheel moves to the new layout by itself. Up, right, down and left stay where they were; your old top slice moves one step clockwise to make room for quest items; the diagonals move to the nearest slot clockwise. Slots 5, 8 and 11 start empty.
+- Changed: folders show 12 per page and hold up to 48.
+- Changed: on the d-pad, up and down jump to the top or bottom; left and right step round the wheel, so every slot can be reached.
+- Changed: the stick holds a slice a few degrees past its edge, so the selection doesn't flicker between neighbours.
+
 ## 1.0.2 (2026-12-05)
 
 - Changed: setting the wheel button keeps the settings window open. Your press is read straight from the controller (the menu ignores it), and the bar slot is worked out the way WoW Forever's bar does it. B cancels.

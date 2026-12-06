@@ -8,17 +8,18 @@ Gamepad Wheel adds to the game's own UI instead of replacing it. It has one fram
 
 ## Features
 
-- **Looks like part of the game:** the wheel uses WoW Forever's own radial menu art, layout and sounds (the menu you get from Start), with the game's Xbox / PlayStation button icons.
+- **Looks like part of the game:** the wheel follows WoW Forever's own radial menu (the menu you get from Start): its header, page dots, footer, sounds and Xbox / PlayStation button icons, with a 12-segment wheel in the same style.
 - **One button opens the wheel:** a d-pad or face button on any LT/RT layer (for example LT + RT + d-pad Up), or a bumper, stick click or keyboard key.
 - **Stick to choose, A to use, B to go back:** the right stick points at a slice (switchable to the left stick). The d-pad works too, and so does the mouse.
-- **8 slices, plus folders:** a slice can be a folder that opens a second wheel of its own 8 slices, so the things you use most are one flick away and everything else is two.
+- **12 slices, plus folders:** a slice can be a folder that opens a second wheel of its own 12 slices, so the things you use most are one flick away and everything else is two. Empty slots stay on the wheel, greyed, so nothing moves around.
+- **Quest items at the top:** usable quest items in your bags (the ones you have to use on something) show up in the top slot by themselves. One item: A uses it. More than one: A opens a list of them. No quest items: the slot is greyed.
 - **Fully customizable:** drag a spell, item, toy, macro or mount onto any slice, or add:
   - **Smart slices** that pick from your bags each time: *Best food*, *Best drink*, *Mount* (a random favorite from your collection, or the mount in your bags) and *Hearthstone*.
   - **Emotes and chat commands:** `/wave`, `/cheer`, `/s Hello!`, `/e tips their hat`...
   - **Folders.**
-- **Sensible defaults:** Best food, Best drink, Mount, Hearthstone, then folders for Toys, Buffs, Professions and Emotes (with 8 emotes already in it).
-- **Smart folders:** Toys and Professions fill themselves with up to 8 of your toys and profession spells the first time there's something to add. After that they're yours to change.
-- **Pages:** a folder holds up to 40 slices, in pages of 8. Flip pages with the bumpers (or the mouse wheel).
+- **Sensible defaults:** Best food, Best drink, Mount, Hearthstone, then folders for Toys, Buffs, Professions and Emotes (with 8 emotes already in it), with quest items at the top.
+- **Smart folders:** Toys and Professions fill themselves with up to 12 of your toys and profession spells the first time there's something to add. After that they're yours to change.
+- **Pages:** a folder holds up to 48 slices, in pages of 12. Flip pages with the bumpers (or the mouse wheel).
 - **Set up without leaving the settings page:** click a slot's icon to pick from lists of your spells, profession spells, bag items, toys, mounts, macros and emotes (with search). Dragging from your spellbook or bags works too.
 - **Minimap addon menu entry** and a settings page under **Options → AddOns → Gamepad Wheel**.
 
@@ -40,9 +41,9 @@ Setting up the wheel is done with the mouse. Using it is all controller.
 | Wheel button | Open the wheel (press again to close) |
 | Right stick (or left) | Point at a slice (the camera stays still while you choose) |
 | Left stick | Keeps moving your character, like the game's own radial |
-| D-pad | Pick the slice closest to that direction |
+| D-pad | Up / down: jump to the top or bottom slice. Left / right: step round the wheel |
 | A | Use the slice, or open a folder |
-| LB / RB | Previous / next page (folders with more than 8) |
+| LB / RB | Previous / next page (folders with more than 12) |
 | B | Back out of a folder, or close the wheel |
 
 The wheel works **out of combat only**, and closes when combat starts.
